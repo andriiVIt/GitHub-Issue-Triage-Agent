@@ -8,8 +8,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from pydantic import BaseModel
-from pydantic_ai import capture_run_messages
-from pydantic_ai.exceptions import AgentRunError
+from pydantic_ai import Agent, capture_run_messages
+from pydantic_ai.exceptions import (
+    AgentRunError,
+    ModelConnectionError,
+    ModelEmptyResponseError,
+    ModelOverloadedError,
+    ModelRateLimitError,
+    ModelRequestRejectedError,
+    ModelServerError,
+    ModelTimeoutError,
+)
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -20,11 +29,26 @@ from pydantic_ai.messages import (
     ToolReturnPart,
 )
 
-from triage_agent.agent import USAGE_LIMITS, agent
+from triage_agent.agent import USAGE_LIMITS, duplicate_agent, triage_agent
 from triage_agent.config import MODEL_NAME, PROJECT_ROOT
 
 LOG_DIR = PROJECT_ROOT / "logs"
 PREVIEW_CHARS = 300
+
+# Provider errors where simply running again often works, e.g. Groq's 400 "output_parse_failed"
+# (the model broke the tool call format) or a temporary server problem.
+# NOT retried: UsageLimitExceeded (our loop guard) and UnexpectedModelBehavior (validator retries used up).
+TRANSIENT_ERRORS = (
+    ModelRequestRejectedError,
+    ModelServerError,
+    ModelOverloadedError,
+    ModelTimeoutError,
+    ModelConnectionError,
+    ModelEmptyResponseError,
+    ModelRateLimitError,
+)
+MAX_ATTEMPTS = 2
+SECONDS_BETWEEN_ATTEMPTS = 15
 
 
 # ---------- Models ----------
@@ -43,11 +67,14 @@ class ToolStep(BaseModel):
 class RunRecord(BaseModel):
     """Everything about one agent run."""
     run_id: str
+    agent: str                  # which agent ran: "triage" or "duplicate"
     started_at: str
     duration_seconds: float
     model: str
     question: str
     success: bool
+    attempts: int               # how many times the whole run was started (see TRANSIENT_ERRORS)
+    failed_attempts: list[str]  # errors of earlier attempts that were retried
     output: dict | None
     error: str | None
     steps: list[ToolStep]
@@ -120,45 +147,74 @@ def _save(record: RunRecord, log_dir: Path) -> None:
     path.write_text(record.model_dump_json(indent=2), encoding="utf-8")
 
 
-# ---------- Public function ----------
+# ---------- Public functions ----------
 
-def run_triage(question: str, name: str = "run", log_dir: Path = LOG_DIR) -> RunRecord:
-    """Run the agent on one question, never crash, and save a log file.
+def run_agent(agent: Agent, question: str, name: str = "run", log_dir: Path = LOG_DIR) -> RunRecord:
+    """Run an agent on one question, never crash, and save a log file.
 
     Args:
+        agent: triage_agent or duplicate_agent.
         question: The prompt for the agent, e.g. "Triage issue #3."
         name: Short label used in the log file name, e.g. "issue-3".
         log_dir: Folder where the JSON log is written.
     """
     started = datetime.now(timezone.utc)
-    run_id = f"{started.astimezone():%Y-%m-%d_%H%M%S}_{name}"
+    run_id = f"{started.astimezone():%Y-%m-%d_%H%M%S}_{agent.name}_{name}"
     start_time = time.perf_counter()
+    failed_attempts: list[str] = []
 
-    output, error, usage = None, None, None
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        output, error, result = None, None, None
+        # capture_run_messages keeps the messages even when the run fails halfway
+        with capture_run_messages() as messages:
+            try:
+                result = agent.run_sync(question, usage_limits=USAGE_LIMITS)
+                output = result.output.model_dump()
+            except AgentRunError as e:
+                error = f"{type(e).__name__}: {e}"
+                if isinstance(e, TRANSIENT_ERRORS) and attempt < MAX_ATTEMPTS:
+                    failed_attempts.append(error[:PREVIEW_CHARS])
+                    time.sleep(SECONDS_BETWEEN_ATTEMPTS)
+                    continue
+        break
 
-    # capture_run_messages keeps the messages even when the run fails halfway
-    with capture_run_messages() as messages:
-        try:
-            result = agent.run_sync(question, usage_limits=USAGE_LIMITS)
-            output = result.output.model_dump()
-            usage = result.usage
-        except AgentRunError as e:
-            error = f"{type(e).__name__}: {e}"
+    # Usage: from the result when the run succeeded, otherwise counted from the messages we captured
+    responses = [message for message in messages if isinstance(message, ModelResponse)]
+    if result is not None:
+        requests, tool_calls = result.usage.requests, result.usage.tool_calls
+        input_tokens, output_tokens = result.usage.input_tokens, result.usage.output_tokens
+    else:
+        requests = len(responses)
+        tool_calls = sum(isinstance(part, ToolCallPart) for message in responses for part in message.parts)
+        input_tokens = sum(message.usage.input_tokens for message in responses)
+        output_tokens = sum(message.usage.output_tokens for message in responses)
 
     record = RunRecord(
         run_id=run_id,
+        agent=agent.name,
         started_at=started.isoformat(),
         duration_seconds=round(time.perf_counter() - start_time, 1),
         model=MODEL_NAME,
         question=question,
         success=error is None,
+        attempts=attempt,
+        failed_attempts=failed_attempts,
         output=output,
         error=error,
         steps=_extract_steps(messages, run_succeeded=error is None),
-        requests=usage.requests if usage else None,
-        tool_calls=usage.tool_calls if usage else None,
-        input_tokens=usage.input_tokens if usage else None,
-        output_tokens=usage.output_tokens if usage else None,
+        requests=requests,
+        tool_calls=tool_calls,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
     )
     _save(record, log_dir)
     return record
+
+
+def run_triage(question: str, name: str = "run", log_dir: Path = LOG_DIR) -> RunRecord:
+    return run_agent(triage_agent, question, name, log_dir)
+
+
+def check_duplicate(issue_number: int, log_dir: Path = LOG_DIR) -> RunRecord:
+    question = f"Is issue #{issue_number} a duplicate of an earlier issue? Compare symptoms, affected files and error messages before deciding."
+    return run_agent(duplicate_agent, question, f"issue-{issue_number}", log_dir)
