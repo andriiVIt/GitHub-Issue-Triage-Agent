@@ -12,6 +12,7 @@ from triage_agent.tools import code_search, github
 ISSUE_SOURCE = re.compile(r"^issue\s*#(\d+)$", re.IGNORECASE)
 LINE_PREFIX = re.compile(r"^\s*\d+:\s?")
 SNIPPET_WINDOW = 3  # a code snippet may be up to 3 lines away from the given line number
+MENTION = re.compile(r"(?<![\w.])@[A-Za-z0-9-]+")  # @username would notify that GitHub user
 
 
 def _normalize(text: str) -> str:
@@ -29,6 +30,14 @@ def label_problems(result: TriageResult, existing_labels: list[str]) -> list[str
     if not invalid:
         return []
     return [f"Labels {invalid} do not exist in the repository. Use only: {sorted(existing_labels)}"]
+
+
+def reply_problems(result: TriageResult) -> list[str]:
+    """The suggested reply must not @-mention anyone: posting it would send them a notification."""
+    mentions = MENTION.findall(result.maintainer_reply)
+    if not mentions:
+        return []
+    return [f"maintainer_reply must not @-mention users ({', '.join(mentions)}). Write it without mentions."]
 
 
 def file_problems(result: TriageResult) -> list[str]:
@@ -125,6 +134,7 @@ def validate_triage(result: TriageResult) -> list[str]:
     """Run all checks. Labels are loaded from GitHub, files and snippets from disk and GitHub."""
     return (
         label_problems(result, github.get_repo_labels())
+        + reply_problems(result)
         + file_problems(result)
         + culprit_problems(result)
         + evidence_problems(result)

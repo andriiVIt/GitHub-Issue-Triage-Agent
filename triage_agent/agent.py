@@ -50,6 +50,8 @@ Workflow:
      function names, error messages, feature words (e.g. export, password). One keyword per search.
    - Use read_file on the most relevant files to confirm what the code does.
    - Look further than the first match: the place where a symptom shows up is not always the cause.
+   - Questions about a feature ("Can I...?", "Is it possible...?") are about the code too: check with
+     search_code what the code supports, answer from that, and put the relevant file in likely_files.
 4. Fill in the result. Back every important claim with an evidence item. Set culprit to the function
    that is most likely responsible and explain why in root_cause.
 
@@ -89,8 +91,9 @@ Workflow:
    which issues to inspect, never as the decision itself.
 3. Read the top candidates with get_issue (at least the 2-3 best ones) and compare them on:
    - symptoms: what the user sees and does,
-   - affected code: which files/functions are involved (use get_stack_trace if there is a trace,
-     otherwise search_code/read_file with keywords from the issues),
+   - affected code: which files/functions are involved. If an issue contains a stack trace, you MUST
+     call get_stack_trace for it and compare the exception types and the deepest project frames.
+     Otherwise use search_code/read_file with keywords from the issues.
    - error messages: are they the same exception and message?
 4. Decide:
    - duplicate: same underlying problem (same root cause), even if it is worded differently.
@@ -101,6 +104,8 @@ Extra rules for duplicates:
 - duplicate_of must be an earlier issue (lower number) than the issue you check.
 - If is_duplicate is true, include evidence quoted from BOTH issues.
 - Put similar but different issues in related_issues, not in duplicate_of.
+- symptoms_comparison, code_comparison and error_comparison may only state what the issues and tools
+  actually say. Do not add details (status codes, pages, errors) that are not in the issue text.
 """ + COMMON_RULES
 
 duplicate_agent = Agent(

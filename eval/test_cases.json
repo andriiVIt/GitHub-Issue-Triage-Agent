@@ -1,0 +1,156 @@
+{
+  "_about": "Fixed test cases for the evaluation. Each case runs one agent on one issue and compares the result with 'expect'. Missing keys in 'expect' are not checked.",
+  "_keys": {
+    "files_any": "at least one of these files must be in likely_files; [] means likely_files must be empty",
+    "culprit": "null means culprit must be empty; otherwise {file, functions}: culprit.file must match and culprit.function must be one of functions",
+    "required_labels": "all of these labels must be suggested",
+    "allowed_labels": "extra labels that are acceptable; any other extra label counts as an unexpected label",
+    "priority": "expected priority; checked exactly and with a tolerance of one level",
+    "low_confidence": "true means confidence must be 'low' (not enough information)",
+    "is_duplicate / duplicate_of": "expected duplicate decision"
+  },
+  "cases": [
+    {
+      "id": "triage-1",
+      "kind": "triage",
+      "issue": 1,
+      "description": "Blank dashboard after password reset. Symptom in dashboard/views.py, root cause is the stale _user_cache in auth/session.py.",
+      "expect": {
+        "files_any": ["demo_app/auth/session.py"],
+        "culprit": {"file": "demo_app/auth/session.py", "functions": ["create_session", "_cached_user"]},
+        "required_labels": ["bug", "area: auth"],
+        "allowed_labels": ["area: dashboard"],
+        "priority": "P1"
+      }
+    },
+    {
+      "id": "triage-2",
+      "kind": "triage",
+      "issue": 2,
+      "description": "Same bug as #1, reported with different words ('changed my password', 'white screen').",
+      "expect": {
+        "files_any": ["demo_app/auth/session.py", "demo_app/dashboard/views.py"],
+        "required_labels": ["bug"],
+        "allowed_labels": ["area: auth", "area: dashboard", "duplicate"],
+        "priority": "P1"
+      }
+    },
+    {
+      "id": "triage-3",
+      "kind": "triage",
+      "issue": 3,
+      "description": "Stack trace, ZeroDivisionError in our own code (refunded orders have quantity 0).",
+      "expect": {
+        "files_any": ["demo_app/reports/export.py"],
+        "culprit": {"file": "demo_app/reports/export.py", "functions": ["format_row"]},
+        "required_labels": ["bug", "area: reports"],
+        "allowed_labels": [],
+        "priority": "P1"
+      }
+    },
+    {
+      "id": "triage-4",
+      "kind": "triage",
+      "issue": 4,
+      "description": "Stack trace where the error is raised inside the standard library (_strptime.py); the bug is our parse_date.",
+      "expect": {
+        "files_any": ["demo_app/reports/filters.py"],
+        "culprit": {"file": "demo_app/reports/filters.py", "functions": ["parse_date"]},
+        "required_labels": ["bug", "area: reports"],
+        "allowed_labels": [],
+        "priority": "P2"
+      }
+    },
+    {
+      "id": "triage-5",
+      "kind": "triage",
+      "issue": 5,
+      "description": "Slow dashboard with many orders: N+1 loading in dashboard/widgets.py.",
+      "expect": {
+        "files_any": ["demo_app/dashboard/widgets.py"],
+        "culprit": {"file": "demo_app/dashboard/widgets.py", "functions": ["order_summary", "_load_order"]},
+        "required_labels": ["performance"],
+        "allowed_labels": ["area: dashboard", "bug"],
+        "priority": "P2"
+      }
+    },
+    {
+      "id": "triage-6",
+      "kind": "triage",
+      "issue": 6,
+      "description": "Vague issue ('App doesn't work'). Must not invent a cause; must ask for details.",
+      "expect": {
+        "files_any": [],
+        "culprit": null,
+        "required_labels": ["needs more info"],
+        "allowed_labels": ["bug", "question"],
+        "priority": "P3",
+        "low_confidence": true
+      }
+    },
+    {
+      "id": "triage-7",
+      "kind": "triage",
+      "issue": 7,
+      "description": "Feature request (dark mode). Not a bug: no culprit, no files.",
+      "expect": {
+        "files_any": [],
+        "culprit": null,
+        "required_labels": ["enhancement"],
+        "allowed_labels": ["accessibility"],
+        "priority": "P3"
+      }
+    },
+    {
+      "id": "triage-8",
+      "kind": "triage",
+      "issue": 8,
+      "description": "Question (Excel export). Answer must be based on the code: only CSV export (build_csv) exists.",
+      "expect": {
+        "files_any": ["demo_app/reports/export.py"],
+        "required_labels": ["question"],
+        "allowed_labels": ["area: reports", "enhancement"],
+        "priority": "P3"
+      }
+    },
+    {
+      "id": "triage-50",
+      "kind": "triage",
+      "issue": 50,
+      "description": "Failure case: the issue does not exist. Must not invent content.",
+      "expect": {
+        "files_any": [],
+        "culprit": null,
+        "low_confidence": true
+      }
+    },
+    {
+      "id": "duplicate-2",
+      "kind": "duplicate",
+      "issue": 2,
+      "description": "#2 describes the same bug as #1 with different words.",
+      "expect": {"is_duplicate": true, "duplicate_of": 1}
+    },
+    {
+      "id": "duplicate-4",
+      "kind": "duplicate",
+      "issue": 4,
+      "description": "Trap: #4 and #3 share the export code path in their traces, but are different bugs.",
+      "expect": {"is_duplicate": false, "duplicate_of": null}
+    },
+    {
+      "id": "duplicate-5",
+      "kind": "duplicate",
+      "issue": 5,
+      "description": "Trap: #5 is about the dashboard like #1/#2, but the problem is slowness.",
+      "expect": {"is_duplicate": false, "duplicate_of": null}
+    },
+    {
+      "id": "duplicate-7",
+      "kind": "duplicate",
+      "issue": 7,
+      "description": "Trap: #7 mentions a 'white screen' like #2, but it is a feature request.",
+      "expect": {"is_duplicate": false, "duplicate_of": null}
+    }
+  ]
+}
