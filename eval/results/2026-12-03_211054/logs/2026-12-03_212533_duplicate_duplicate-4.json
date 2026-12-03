@@ -1,0 +1,109 @@
+{
+  "run_id": "2026-12-03_212533_duplicate_duplicate-4",
+  "agent": "duplicate",
+  "started_at": "2026-12-03T20:25:33.749559+00:00",
+  "duration_seconds": 43.2,
+  "model": "groq:openai/gpt-oss-120b",
+  "question": "Is issue #4 a duplicate of an earlier issue? Compare symptoms, affected files and error messages before deciding.",
+  "success": true,
+  "attempts": 1,
+  "failed_attempts": [],
+  "output": {
+    "issue_number": 4,
+    "is_duplicate": false,
+    "duplicate_of": null,
+    "related_issues": [
+      3
+    ],
+    "candidates_checked": [
+      3
+    ],
+    "symptoms_comparison": "Issue #4 occurs when filtering the orders report by a date range and results in a ValueError. Issue #3 occurs when clicking the Export CSV button and results in a ZeroDivisionError. Both are crashes but triggered by different user actions and different code paths.",
+    "code_comparison": "Both issues involve the export endpoint (demo_app/api/routes.py line 32) and the CSV generation code (demo_app/reports/export.py). Issue #4 crashes in reports/filters.py while parsing dates, whereas issue #3 crashes in reports/export.py while formatting rows.",
+    "error_comparison": "Issue #4 raises ValueError from datetime parsing; Issue #3 raises ZeroDivisionError from a division operation. Different exception types and messages.",
+    "reasoning": "Although both reports involve the CSV export flow and share some code files, the underlying problems differ: one is a date‑parsing format mismatch, the other is a division‑by‑zero in row formatting. The symptoms (error messages) and root causes are distinct, so the issues are not duplicates.",
+    "evidence": [
+      {
+        "source": "issue #4",
+        "line": null,
+        "snippet": "ValueError: time data '01/11/2026' does not match format '%Y-%m-%d'"
+      },
+      {
+        "source": "issue #3",
+        "line": null,
+        "snippet": "ZeroDivisionError: float division by zero"
+      }
+    ],
+    "confidence": "high"
+  },
+  "error": null,
+  "steps": [
+    {
+      "tool": "get_issue",
+      "args": {
+        "number": 4
+      },
+      "outcome": "success",
+      "retry_cause": null,
+      "result_preview": "number=4 title='Report date filter crashes' body='Filtering the orders report from 01/11/2026 to 30/11/2026 gives an error. Log:\\n\\n```\\nTraceback (most recent call last):\\n  File \"/srv/app/demo_app/api/routes.py\", line 32, in get_export\\n    csv = build_csv(user_id, query.get(\"from\"), query.get(\"to"
+    },
+    {
+      "tool": "find_similar_issues",
+      "args": {
+        "issue_number": 4,
+        "limit": 5
+      },
+      "outcome": "success",
+      "retry_cause": null,
+      "result_preview": "[SimilarIssue(number=3, title='CSV export crashes with ZeroDivisionError', state='open', score=0.391, shared_terms=['demo_app', 'report', 'app', 'order', 'query', 'build_csv', 'export', 'csv']), SimilarIssue(number=8, title='Can I export my report to Excel?', state='open', score=0.177, shared_terms="
+    },
+    {
+      "tool": "get_issue",
+      "args": {
+        "number": 3
+      },
+      "outcome": "success",
+      "retry_cause": null,
+      "result_preview": "number=3 title='CSV export crashes with ZeroDivisionError' body='When I click \"Export CSV\" on the reports page I get a 500 error. Server log:\\n\\n```\\nTraceback (most recent call last):\\n  File \"/srv/app/demo_app/api/routes.py\", line 32, in get_export\\n    csv = build_csv(user_id, query.get(\"from\"), "
+    },
+    {
+      "tool": "final_result",
+      "args": {
+        "candidates_checked": [
+          3
+        ],
+        "code_comparison": "Both issues involve the export endpoint (demo_app/api/routes.py line 32) and the CSV generation code (demo_app/reports/export.py). Issue #4 crashes in reports/filters.py while parsing dates, whereas issue #3 crashes in reports/export.py while formatting rows.",
+        "confidence": "high",
+        "duplicate_of": null,
+        "error_comparison": "Issue #4 raises ValueError from datetime parsing; Issue #3 raises ZeroDivisionError from a division operation. Different exception types and messages.",
+        "evidence": [
+          {
+            "line": null,
+            "snippet": "ValueError: time data '01/11/2026' does not match format '%Y-%m-%d'",
+            "source": "issue #4"
+          },
+          {
+            "line": null,
+            "snippet": "ZeroDivisionError: float division by zero",
+            "source": "issue #3"
+          }
+        ],
+        "is_duplicate": false,
+        "issue_number": 4,
+        "reasoning": "Although both reports involve the CSV export flow and share some code files, the underlying problems differ: one is a date‑parsing format mismatch, the other is a division‑by‑zero in row formatting. The symptoms (error messages) and root causes are distinct, so the issues are not duplicates.",
+        "related_issues": [
+          3
+        ],
+        "symptoms_comparison": "Issue #4 occurs when filtering the orders report by a date range and results in a ValueError. Issue #3 occurs when clicking the Export CSV button and results in a ZeroDivisionError. Both are crashes but triggered by different user actions and different code paths."
+      },
+      "outcome": "success",
+      "retry_cause": null,
+      "result_preview": "Final result processed."
+    }
+  ],
+  "requests": 4,
+  "tool_calls": 3,
+  "input_tokens": 8476,
+  "output_tokens": 918,
+  "log_file": "eval/results/2026-12-03_211054/logs/2026-12-03_212533_duplicate_duplicate-4.json"
+}
