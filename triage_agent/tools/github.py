@@ -6,9 +6,13 @@ from triage_agent.config import GITHUB_REPO, GITHUB_TOKEN
 API_URL = "https://api.github.com"
 
 
+# ---------- Errors ----------
+
 class GitHubError(Exception):
     """Our own error type, so the agent can tell GitHub problems apart from bugs in our code."""
 
+
+# ---------- Models ----------
 
 class Comment(BaseModel):
     author: str
@@ -27,6 +31,18 @@ class Issue(BaseModel):
     comments: list[Comment] = []
 
 
+class IssueSummary(BaseModel):
+    """Short version of an issue, used in lists and search results."""
+    number: int
+    title: str
+    state: str
+    labels: list[str]
+    created_at: str
+    comments_count: int
+
+
+# ---------- Helpers ----------
+
 def _client() -> httpx.Client:
     return httpx.Client(
         base_url=API_URL,
@@ -38,6 +54,19 @@ def _client() -> httpx.Client:
         timeout=20,
     )
 
+
+def _to_summary(data: dict) -> IssueSummary:
+    return IssueSummary(
+        number=data["number"],
+        title=data["title"],
+        state=data["state"],
+        labels=[label["name"] for label in data["labels"]],
+        created_at=data["created_at"],
+        comments_count=data["comments"],
+    )
+
+
+# ---------- Tools ----------
 
 def get_issue(number: int, include_comments: bool = True) -> Issue:
     """Fetch one issue (with its comments) from the configured repository."""
@@ -76,3 +105,47 @@ def get_issue(number: int, include_comments: bool = True) -> Issue:
         url=data["html_url"],
         comments=comments,
     )
+
+
+def list_issues(state: str = "open", limit: int = 5) -> list[IssueSummary]:
+    """List the newest issues in the repository (pull requests excluded)."""
+    if state not in ("open", "closed", "all"):
+        raise GitHubError(f"Invalid state '{state}'. Use open, closed or all.")
+
+    with _client() as client:
+        response = client.get(
+            f"/repos/{GITHUB_REPO}/issues",
+            params={
+                "state": state,
+                "sort": "created",
+                "direction": "desc",
+                # Ask for extra, because pull requests get filtered out below
+                "per_page": min(limit * 2, 100),
+            },
+        )
+        response.raise_for_status()
+
+    issues = [item for item in response.json() if "pull_request" not in item]
+    return [_to_summary(item) for item in issues[:limit]]
+
+
+def search_issues(query: str, state: str = "all", limit: int = 10) -> list[IssueSummary]:
+    """Search issues in the repository by keywords (title and body)."""
+    q = f"repo:{GITHUB_REPO} is:issue {query}"
+    if state in ("open", "closed"):
+        q += f" state:{state}"
+
+    with _client() as client:
+        response = client.get("/search/issues", params={"q": q, "per_page": limit})
+        response.raise_for_status()
+
+    return [_to_summary(item) for item in response.json()["items"]]
+
+
+def get_repo_labels() -> list[str]:
+    """Return the names of all labels that exist in the repository."""
+    with _client() as client:
+        response = client.get(f"/repos/{GITHUB_REPO}/labels", params={"per_page": 100})
+        response.raise_for_status()
+
+    return [label["name"] for label in response.json()]
