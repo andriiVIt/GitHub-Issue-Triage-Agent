@@ -7,6 +7,7 @@ from triage_agent.validators import (
     evidence_problems,
     file_problems,
     label_problems,
+    reply_problems,
 )
 
 LABELS = ["bug", "enhancement", "question", "area: auth", "area: dashboard"]
@@ -77,6 +78,10 @@ check("valid answer: files", file_problems(good), expect_problems=False)
 check("valid answer: culprit", culprit_problems(good), expect_problems=False)
 check("valid answer: evidence", evidence_problems(good, fake_issue_loader), expect_problems=False)
 
+check("reply that @-mentions a user",
+      reply_problems(make_result(maintainer_reply="Hi @andriiVIt, thanks!")), expect_problems=True)
+check("reply with an e-mail address (allowed, not a mention)",
+      reply_problems(make_result(maintainer_reply="Write to support@example.com")), expect_problems=False)
 check("invented label",
       label_problems(make_result(labels=["bug", "authentication-bug"]), LABELS), expect_problems=True)
 check("invented file",
