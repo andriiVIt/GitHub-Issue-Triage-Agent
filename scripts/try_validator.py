@@ -1,7 +1,7 @@
 """Test the deterministic validators without calling the LLM or GitHub."""
-from triage_agent.models import Evidence, TriageResult
+from triage_agent.models import Culprit, Evidence, TriageResult
 from triage_agent.tools.github import GitHubError, Issue
-from triage_agent.validators import evidence_problems, file_problems, label_problems
+from triage_agent.validators import culprit_problems, evidence_problems, file_problems, label_problems
 
 LABELS = ["bug", "enhancement", "question", "area: auth", "area: dashboard"]
 
@@ -30,6 +30,8 @@ def make_result(**changes) -> TriageResult:
         summary="Test",
         component="authentication",
         likely_files=["demo_app/auth/session.py"],
+        culprit=Culprit(file="demo_app/auth/session.py", function="create_session", line=20),
+        root_cause="Test",
         labels=["bug", "area: auth"],
         priority="P1",
         questions_for_reporter=[],
@@ -55,6 +57,7 @@ def check(name: str, problems: list[str], expect_problems: bool) -> None:
 good = make_result()
 check("valid answer: labels", label_problems(good, LABELS), expect_problems=False)
 check("valid answer: files", file_problems(good), expect_problems=False)
+check("valid answer: culprit", culprit_problems(good), expect_problems=False)
 check("valid answer: evidence", evidence_problems(good, fake_issue_loader), expect_problems=False)
 
 check("invented label",
@@ -81,3 +84,17 @@ check("stack trace path for a file (allowed)",
       evidence_problems(make_result(evidence=[Evidence(source="/srv/app/demo_app/reports/filters.py", line=8,
                                                        snippet="return datetime.strptime(value, DATE_FORMAT)")]),
                         fake_issue_loader), expect_problems=False)
+check("no culprit (allowed, e.g. a feature request)",
+      culprit_problems(make_result(culprit=None)), expect_problems=False)
+check("culprit function that does not exist in the file",
+      culprit_problems(make_result(culprit=Culprit(file="demo_app/reports/export.py", function="export_excel", line=7))),
+      expect_problems=True)
+check("culprit function that exists, but in another file",
+      culprit_problems(make_result(culprit=Culprit(file="demo_app/reports/export.py", function="parse_date", line=8))),
+      expect_problems=True)
+check("culprit line that does not exist",
+      culprit_problems(make_result(culprit=Culprit(file="demo_app/reports/export.py", function="format_row", line=99))),
+      expect_problems=True)
+check("culprit with a stack trace path (allowed)",
+      culprit_problems(make_result(culprit=Culprit(file="/srv/app/demo_app/reports/filters.py", function="parse_date", line=8))),
+      expect_problems=False)
