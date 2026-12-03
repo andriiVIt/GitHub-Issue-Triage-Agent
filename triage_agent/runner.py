@@ -50,6 +50,9 @@ TRANSIENT_ERRORS = (
 MAX_ATTEMPTS = 2
 SECONDS_BETWEEN_ATTEMPTS = 15
 
+# Pause between issues in a batch, so the Groq tokens-per-minute limit is hit less often
+PAUSE_BETWEEN_ISSUES = 10
+
 
 # ---------- Models ----------
 
@@ -218,3 +221,29 @@ def run_triage(question: str, name: str = "run", log_dir: Path = LOG_DIR) -> Run
 def check_duplicate(issue_number: int, log_dir: Path = LOG_DIR) -> RunRecord:
     question = f"Is issue #{issue_number} a duplicate of an earlier issue? Compare symptoms, affected files and error messages before deciding."
     return run_agent(duplicate_agent, question, f"issue-{issue_number}", log_dir)
+
+
+def triage_newest(limit: int = 5, log_dir: Path = LOG_DIR,
+                  pause_seconds: float = PAUSE_BETWEEN_ISSUES) -> tuple[list[RunRecord], Path]:
+    """Triage the newest open issues, one agent run per issue, and write a Markdown report.
+
+    The loop is plain Python, not the LLM: every issue gets its own run, its own validation
+    and its own log, and one failing issue cannot break the others.
+
+    Returns the run records and the path of the Markdown report.
+    """
+    from triage_agent.report import batch_markdown  # imported here to avoid a circular import
+    from triage_agent.tools import github
+
+    issues = github.list_issues(state="open", limit=limit)
+    records = []
+    for index, issue in enumerate(issues):
+        if index > 0:
+            time.sleep(pause_seconds)  # spread the token use over time (Groq tokens-per-minute limit)
+        records.append(run_triage(f"Triage issue #{issue.number}.", name=f"issue-{issue.number}", log_dir=log_dir))
+
+    started = datetime.now().astimezone()
+    report_path = log_dir / f"{started:%Y-%m-%d_%H%M%S}_newest-{limit}.md"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(batch_markdown(f"Triage of the {len(issues)} newest open issues", records), encoding="utf-8")
+    return records, report_path
