@@ -19,6 +19,14 @@ class Evidence(BaseModel):
     )
 
 
+class Culprit(BaseModel):
+    """The code most likely responsible for the problem."""
+
+    file: str = Field(description="File path, e.g. 'demo_app/reports/export.py'.")
+    function: str = Field(description="Name of the function, e.g. 'format_row'.")
+    line: int = Field(description="Line number of the problematic code.")
+
+
 class TriageResult(BaseModel):
     """Triage of a single GitHub issue."""
 
@@ -29,6 +37,13 @@ class TriageResult(BaseModel):
     )
     likely_files: list[str] = Field(
         description="Source files most likely involved, as returned by the code tools. Empty if no code is relevant."
+    )
+    culprit: Culprit | None = Field(
+        default=None,
+        description="The function most likely responsible. Leave empty if it cannot be determined from the code.",
+    )
+    root_cause: str = Field(
+        description="Why the problem happens, based on the code you read. Say 'unknown' if you could not find it."
     )
     labels: list[str] = Field(description="Labels to apply. Only labels that exist in the repository.")
     priority: Literal["P0", "P1", "P2", "P3"] = Field(

@@ -41,6 +41,27 @@ def file_problems(result: TriageResult) -> list[str]:
     return problems
 
 
+def culprit_problems(result: TriageResult) -> list[str]:
+    """The culprit file must exist, the line must exist, and the function must be defined in that file."""
+    culprit = result.culprit
+    if culprit is None:
+        return []
+    try:
+        lines = code_search.read_lines(culprit.file)
+    except code_search.CodeSearchError as e:
+        return [f"culprit: {e}"]
+
+    path = code_search.normalize_path(culprit.file)
+    problems = []
+    if not 1 <= culprit.line <= len(lines):
+        problems.append(f"culprit: '{path}' has {len(lines)} lines, line {culprit.line} does not exist.")
+
+    definition = re.compile(rf"^\s*(async\s+)?def\s+{re.escape(culprit.function)}\s*\(")
+    if not any(definition.match(line) for line in lines):
+        problems.append(f"culprit: function '{culprit.function}' is not defined in '{path}'.")
+    return problems
+
+
 def evidence_problems(
     result: TriageResult,
     issue_loader: Callable[[int], github.Issue] | None = None,
@@ -105,5 +126,6 @@ def validate_triage(result: TriageResult) -> list[str]:
     return (
         label_problems(result, github.get_repo_labels())
         + file_problems(result)
+        + culprit_problems(result)
         + evidence_problems(result)
     )
