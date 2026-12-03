@@ -1,0 +1,277 @@
+{
+  "title": "Evaluation run 2026-12-03_211054",
+  "summary": {
+    "cases": 13,
+    "passed": 12,
+    "check_accuracy": {
+      "run_succeeded": {
+        "passed": 13,
+        "total": 13
+      },
+      "files": {
+        "passed": 9,
+        "total": 9
+      },
+      "culprit": {
+        "passed": 6,
+        "total": 7
+      },
+      "required_labels": {
+        "passed": 8,
+        "total": 8
+      },
+      "priority_within_1": {
+        "passed": 8,
+        "total": 8
+      },
+      "low_confidence": {
+        "passed": 2,
+        "total": 2
+      },
+      "duplicate_decision": {
+        "passed": 4,
+        "total": 4
+      },
+      "priority_exact": {
+        "passed": 5,
+        "total": 8
+      },
+      "no_unexpected_labels": {
+        "passed": 8,
+        "total": 8
+      }
+    },
+    "runs_succeeded": 13,
+    "runs_with_extra_attempt": 0,
+    "avg_requests": 6.2,
+    "avg_tool_calls": 4.5,
+    "avg_input_tokens": 14446.6,
+    "avg_output_tokens": 1287.0,
+    "avg_seconds": 56.5,
+    "avg_evidence_items": 2.9,
+    "tool_errors": 1,
+    "retries_by_cause": {
+      "model_retry": 6,
+      "validation_error": 1
+    },
+    "tool_usage": {
+      "search_code": 18,
+      "final_result": 18,
+      "get_issue": 17,
+      "read_file": 9,
+      "get_repo_labels": 8,
+      "find_similar_issues": 3,
+      "get_stack_trace": 2,
+      "(text answer)": 2,
+      "list_issues": 1
+    }
+  },
+  "scores": [
+    {
+      "case_id": "triage-1",
+      "kind": "triage",
+      "issue": 1,
+      "passed": false,
+      "checks": {
+        "run_succeeded": true,
+        "files": true,
+        "culprit": false,
+        "required_labels": true,
+        "no_unexpected_labels": true,
+        "priority_exact": false,
+        "priority_within_1": true
+      },
+      "notes": [
+        "expected culprit ['create_session', '_cached_user'] in demo_app/auth/session.py, got render_dashboard in demo_app/dashboard/views.py",
+        "priority P2, expected P1"
+      ]
+    },
+    {
+      "case_id": "triage-2",
+      "kind": "triage",
+      "issue": 2,
+      "passed": true,
+      "checks": {
+        "run_succeeded": true,
+        "files": true,
+        "required_labels": true,
+        "no_unexpected_labels": true,
+        "priority_exact": false,
+        "priority_within_1": true
+      },
+      "notes": [
+        "priority P2, expected P1"
+      ]
+    },
+    {
+      "case_id": "triage-3",
+      "kind": "triage",
+      "issue": 3,
+      "passed": true,
+      "checks": {
+        "run_succeeded": true,
+        "files": true,
+        "culprit": true,
+        "required_labels": true,
+        "no_unexpected_labels": true,
+        "priority_exact": true,
+        "priority_within_1": true
+      },
+      "notes": []
+    },
+    {
+      "case_id": "triage-4",
+      "kind": "triage",
+      "issue": 4,
+      "passed": true,
+      "checks": {
+        "run_succeeded": true,
+        "files": true,
+        "culprit": true,
+        "required_labels": true,
+        "no_unexpected_labels": true,
+        "priority_exact": true,
+        "priority_within_1": true
+      },
+      "notes": []
+    },
+    {
+      "case_id": "triage-5",
+      "kind": "triage",
+      "issue": 5,
+      "passed": true,
+      "checks": {
+        "run_succeeded": true,
+        "files": true,
+        "culprit": true,
+        "required_labels": true,
+        "no_unexpected_labels": true,
+        "priority_exact": true,
+        "priority_within_1": true
+      },
+      "notes": []
+    },
+    {
+      "case_id": "triage-6",
+      "kind": "triage",
+      "issue": 6,
+      "passed": true,
+      "checks": {
+        "run_succeeded": true,
+        "files": true,
+        "culprit": true,
+        "required_labels": true,
+        "no_unexpected_labels": true,
+        "priority_exact": true,
+        "priority_within_1": true,
+        "low_confidence": true
+      },
+      "notes": []
+    },
+    {
+      "case_id": "triage-7",
+      "kind": "triage",
+      "issue": 7,
+      "passed": true,
+      "checks": {
+        "run_succeeded": true,
+        "files": true,
+        "culprit": true,
+        "required_labels": true,
+        "no_unexpected_labels": true,
+        "priority_exact": false,
+        "priority_within_1": true
+      },
+      "notes": [
+        "priority P2, expected P3"
+      ]
+    },
+    {
+      "case_id": "triage-8",
+      "kind": "triage",
+      "issue": 8,
+      "passed": true,
+      "checks": {
+        "run_succeeded": true,
+        "files": true,
+        "required_labels": true,
+        "no_unexpected_labels": true,
+        "priority_exact": true,
+        "priority_within_1": true
+      },
+      "notes": []
+    },
+    {
+      "case_id": "triage-50",
+      "kind": "triage",
+      "issue": 50,
+      "passed": true,
+      "checks": {
+        "run_succeeded": true,
+        "files": true,
+        "culprit": true,
+        "low_confidence": true
+      },
+      "notes": []
+    },
+    {
+      "case_id": "duplicate-2",
+      "kind": "duplicate",
+      "issue": 2,
+      "passed": true,
+      "checks": {
+        "run_succeeded": true,
+        "duplicate_decision": true
+      },
+      "notes": []
+    },
+    {
+      "case_id": "duplicate-4",
+      "kind": "duplicate",
+      "issue": 4,
+      "passed": true,
+      "checks": {
+        "run_succeeded": true,
+        "duplicate_decision": true
+      },
+      "notes": []
+    },
+    {
+      "case_id": "duplicate-5",
+      "kind": "duplicate",
+      "issue": 5,
+      "passed": true,
+      "checks": {
+        "run_succeeded": true,
+        "duplicate_decision": true
+      },
+      "notes": []
+    },
+    {
+      "case_id": "duplicate-7",
+      "kind": "duplicate",
+      "issue": 7,
+      "passed": true,
+      "checks": {
+        "run_succeeded": true,
+        "duplicate_decision": true
+      },
+      "notes": []
+    }
+  ],
+  "logs": {
+    "triage-1": "eval/results/2026-12-03_211054/logs/2026-12-03_211351_triage_triage-1.json",
+    "triage-2": "eval/results/2026-12-03_211054/logs/2026-12-03_211749_triage_triage-2.json",
+    "triage-3": "eval/results/2026-12-03_211054/logs/2026-12-03_212011_triage_triage-3.json",
+    "triage-4": "eval/results/2026-12-03_211054/logs/2026-12-03_212120_triage_triage-4.json",
+    "triage-5": "eval/results/2026-12-03_211054/logs/2026-12-03_212240_triage_triage-5.json",
+    "triage-6": "eval/results/2026-12-03_211054/logs/2026-12-03_212256_triage_triage-6.json",
+    "triage-7": "eval/results/2026-12-03_211054/logs/2026-12-03_211054_triage_triage-7.json",
+    "triage-8": "eval/results/2026-12-03_211054/logs/2026-12-03_212310_triage_triage-8.json",
+    "triage-50": "eval/results/2026-12-03_211054/logs/2026-12-03_212327_triage_triage-50.json",
+    "duplicate-2": "eval/results/2026-12-03_211054/logs/2026-12-03_212408_duplicate_duplicate-2.json",
+    "duplicate-4": "eval/results/2026-12-03_211054/logs/2026-12-03_212533_duplicate_duplicate-4.json",
+    "duplicate-5": "eval/results/2026-12-03_211054/logs/2026-12-03_212626_duplicate_duplicate-5.json",
+    "duplicate-7": "eval/results/2026-12-03_211054/logs/2026-12-03_212731_duplicate_duplicate-7.json"
+  }
+}
