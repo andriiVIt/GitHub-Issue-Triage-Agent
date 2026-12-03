@@ -3,13 +3,32 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+class Evidence(BaseModel):
+    """One fact the triage is based on, with the place it comes from."""
+
+    source: str = Field(
+        description="Where the fact comes from: 'issue #N' for the issue text, "
+        "or a file path such as 'demo_app/auth/session.py'."
+    )
+    line: int | None = Field(
+        default=None, description="Line number in the file. Required for files, empty for issues."
+    )
+    snippet: str = Field(
+        description="Short text copied exactly from the issue or from the code line "
+        "(without the 'N: ' line number prefix)."
+    )
+
+
 class TriageResult(BaseModel):
     """Triage of a single GitHub issue."""
 
     issue_number: int
     summary: str = Field(description="1-2 sentence summary of the problem, using only facts from the issue.")
     component: str = Field(
-        description="Likely area of the codebase, e.g. 'authentication', 'routing', 'dashboard UI'."
+        description="Likely area of the codebase, e.g. 'authentication', 'dashboard', 'reports'."
+    )
+    likely_files: list[str] = Field(
+        description="Source files most likely involved, as returned by the code tools. Empty if no code is relevant."
     )
     labels: list[str] = Field(description="Labels to apply. Only labels that exist in the repository.")
     priority: Literal["P0", "P1", "P2", "P3"] = Field(
@@ -20,6 +39,9 @@ class TriageResult(BaseModel):
         description="Information missing from the issue that a maintainer needs to reproduce or fix it."
     )
     maintainer_reply: str = Field(description="Short, polite reply the maintainer can post on the issue.")
+    evidence: list[Evidence] = Field(
+        description="The facts this triage is based on: quotes from the issue and from the code."
+    )
     confidence: Literal["low", "medium", "high"] = Field(
-        description="How confident you are in this triage, given the available information."
+        description="How confident you are in this triage, given the evidence."
     )

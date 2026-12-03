@@ -1,41 +1,58 @@
-from pydantic_ai import Agent, ModelRetry
+from pydantic_ai import Agent, ModelRetry, UsageLimits
 
 from triage_agent.config import MODEL_NAME
 from triage_agent.models import TriageResult
-from triage_agent.tools import github
+from triage_agent.tools import code_search, github
+from triage_agent.validators import validate_triage
 
 INSTRUCTIONS = """
 You are a GitHub issue triage assistant for maintainers.
 
+Workflow:
+1. Read the issue with get_issue and call get_repo_labels.
+2. If the issue is about the code (bug, crash, slowness, question about a feature):
+   - Use search_code with concrete keywords from the issue: routes (e.g. /dashboard),
+     function names, error messages, feature words (e.g. export, password). One keyword per search.
+   - Use read_file on the most relevant files to confirm what the code does.
+   - Look further than the first match: the place where a symptom shows up is not always the cause.
+3. Fill in the result. Back every important claim with an evidence item.
+
 Rules:
-- Always use the tools to look things up. Never invent issue numbers, labels or content.
-- Only state facts that appear in tool results. Check comment authors before claiming
-  that other users are affected.
-- Only suggest labels that exist in the repository: call get_repo_labels first.
+- Only use facts from tool results. Never invent issue numbers, files, line numbers, labels or content.
+- Evidence snippets must be copied exactly: from the issue text, or from one code line
+  without the "N: " line number prefix that read_file adds.
+- likely_files may only contain paths returned by search_code, list_code_files or read_file.
+- Only suggest labels that exist in the repository.
+- If the issue does not contain enough information, do not guess a cause: ask the reporter,
+  leave likely_files empty and set confidence to "low".
+- If a tool returns a message starting with "ERROR", take it into account. Do not repeat the same failing call.
 - When searching issues, use 1-3 short keywords, not full sentences.
-- If a tool returns a message starting with "ERROR", explain it in the summary and set confidence to "low".
 """
 
 agent = Agent(
     MODEL_NAME,
     instructions=INSTRUCTIONS,
     output_type=TriageResult,
-    retries={"output": 2},
+    retries={"output": 3},
+    # Groq free tier allows 8000 tokens per minute. On a 429 error the Groq SDK
+    # waits as long as Groq asks (the retry-after header) and tries again.
+    model_settings={"max_retries": 8},
 )
+
+# Safety net: stop a run that loops and keeps calling the model
+USAGE_LIMITS = UsageLimits(request_limit=20)
 
 
 @agent.output_validator
-def check_labels(output: TriageResult) -> TriageResult:
-    """Reject the answer if it contains labels that do not exist in the repository."""
-    existing = set(github.get_repo_labels())
-    invalid = [label for label in output.labels if label not in existing]
-    if invalid:
-        raise ModelRetry(
-            f"These labels do not exist in the repository: {invalid}. "
-            f"Use only labels from this list: {sorted(existing)}"
-        )
+def validate_output(output: TriageResult) -> TriageResult:
+    """Deterministic check of the final answer. Any problem is sent back to the LLM to fix."""
+    problems = validate_triage(output)
+    if problems:
+        raise ModelRetry("Your answer has problems. Fix them:\n- " + "\n- ".join(problems))
     return output
 
+
+# ---------- GitHub tools ----------
 
 @agent.tool_plain
 def get_issue(number: int) -> github.Issue | str:
@@ -79,3 +96,39 @@ def search_issues(query: str, state: str = "all") -> list[github.IssueSummary]:
 def get_repo_labels() -> list[str]:
     """Return all label names that exist in the repository. Only these labels may be suggested."""
     return github.get_repo_labels()
+
+
+# ---------- Code tools ----------
+
+@agent.tool_plain
+def list_code_files() -> list[str]:
+    """List all source files of the project, to get an overview of its structure."""
+    return code_search.list_code_files()
+
+
+@agent.tool_plain
+def search_code(query: str) -> list[code_search.CodeMatch] | str:
+    """Search all source files for a keyword (case-insensitive). Returns file, line number and the line.
+
+    Args:
+        query: One keyword or short phrase, for example "session_version", "/dashboard" or "def export".
+    """
+    try:
+        return code_search.search_code(query)
+    except code_search.CodeSearchError as e:
+        return f"ERROR: {e}"
+
+
+@agent.tool_plain
+def read_file(path: str, start_line: int = 1, end_line: int | None = None) -> code_search.FileSnippet | str:
+    """Read lines from a source file. Every line is prefixed with its line number.
+
+    Args:
+        path: File path as returned by search_code or list_code_files, e.g. "demo_app/auth/session.py".
+        start_line: First line to read (1-based).
+        end_line: Last line to read. Leave empty to read to the end of the file.
+    """
+    try:
+        return code_search.read_file(path, start_line, end_line)
+    except code_search.CodeSearchError as e:
+        return f"ERROR: {e}"
