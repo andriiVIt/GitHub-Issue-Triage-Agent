@@ -14,4 +14,4 @@ __pycache__/
 
 .cache/
 # agent run logs
-logs/
+/logs/

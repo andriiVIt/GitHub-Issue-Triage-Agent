@@ -26,7 +26,7 @@ def batch_markdown(title: str, records: list[RunRecord]) -> str:
         culprit_text = f"`{culprit['file']}:{culprit['line']}` {culprit['function']}" if culprit else "-"
         lines.append(
             f"| #{out['issue_number']} | {out['priority']} | {_cell(', '.join(out['labels']))} | "
-            f"{_cell(out['component'])} | {_cell(culprit_text)} | {out['confidence']} |"
+            f"{_cell(out['component']) or '-'} | {_cell(culprit_text)} | {out['confidence']} |"
         )
 
     lines += ["", "## Details", ""]
