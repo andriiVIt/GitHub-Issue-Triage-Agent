@@ -10,7 +10,15 @@ from pathlib import Path
 from pydantic import BaseModel
 from pydantic_ai import capture_run_messages
 from pydantic_ai.exceptions import AgentRunError
-from pydantic_ai.messages import ModelMessage, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    RetryFeedbackPart,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+)
 
 from triage_agent.agent import USAGE_LIMITS, agent
 from triage_agent.config import MODEL_NAME, PROJECT_ROOT
@@ -26,7 +34,8 @@ class ToolStep(BaseModel):
     tool: str
     args: dict
     outcome: str                # "success", "error" (tool returned ERROR), "retried" (call was rejected)
-                                # or "no_result" (the run stopped before the call got a result)
+                                # or "no_result" (the run stopped before the call got a result).
+                                # tool "(text answer)" = the model answered with text instead of a tool call
     retry_cause: str | None     # e.g. "unknown_tool" or "model_retry" (our validator)
     result_preview: str         # first characters of what the tool returned
 
@@ -52,46 +61,54 @@ class RunRecord(BaseModel):
 # ---------- Helpers ----------
 
 def _extract_steps(messages: list[ModelMessage], run_succeeded: bool) -> list[ToolStep]:
-    """List every tool call in order, together with its result (matched by tool_call_id)."""
-    calls: list[ToolCallPart] = []
-    returns: dict[str, ToolReturnPart] = {}
+    """List every step of the run in order: tool calls with their results, and text-only answers.
+
+    A tool call and its result are separate messages; they are matched by the tool_call_id they share.
+    """
+    steps: list[ToolStep] = []
+    by_call_id: dict[str, ToolStep] = {}
+    last_text_step: ToolStep | None = None
 
     for message in messages:
-        for part in message.parts:
-            if isinstance(part, ToolCallPart):
-                calls.append(part)
-            elif isinstance(part, ToolReturnPart):
-                returns[part.tool_call_id] = part
+        if isinstance(message, ModelResponse):
+            tool_calls = [part for part in message.parts if isinstance(part, ToolCallPart)]
+            for call in tool_calls:
+                step = ToolStep(tool=call.tool_name, args=call.args_as_dict(), outcome="no_result",
+                                retry_cause=None, result_preview="No result (run stopped).")
+                steps.append(step)
+                by_call_id[call.tool_call_id] = step
 
-    steps: list[ToolStep] = []
-    for index, call in enumerate(calls):
-        result = returns.get(call.tool_call_id)
+            # The model answered with plain text instead of calling a tool
+            text = " ".join(part.content for part in message.parts if isinstance(part, TextPart)).strip()
+            if text and not tool_calls:
+                last_text_step = ToolStep(tool="(text answer)", args={"text": text[:PREVIEW_CHARS]},
+                                          outcome="success", retry_cause=None, result_preview="")
+                steps.append(last_text_step)
 
-        if result is None:
-            # The accepted final answer often gets no result message, because the run simply ends
-            is_accepted_answer = run_succeeded and index == len(calls) - 1
-            outcome = "success" if is_accepted_answer else "no_result"
-            preview = "Final answer accepted." if is_accepted_answer else "No result (run stopped)."
-            retry_cause = None
-        else:
-            preview = str(result.content)
-            if result.outcome == "retried":
-                outcome = "retried"
-            elif preview.startswith("ERROR"):
-                outcome = "error"
-            else:
-                outcome = "success"
-            retry_cause = result.retry.cause if result.retry else None
+        elif isinstance(message, ModelRequest):
+            for part in message.parts:
+                if isinstance(part, ToolReturnPart) and part.tool_call_id in by_call_id:
+                    step = by_call_id[part.tool_call_id]
+                    content = str(part.content)
+                    step.result_preview = content[:PREVIEW_CHARS]
+                    step.retry_cause = part.retry.cause if part.retry else None
+                    if part.outcome == "retried":
+                        step.outcome = "retried"
+                    elif content.startswith("ERROR"):
+                        step.outcome = "error"
+                    else:
+                        step.outcome = "success"
+                elif isinstance(part, RetryFeedbackPart) and last_text_step is not None:
+                    # Feedback on a text answer, e.g. "please answer with the final_result tool"
+                    last_text_step.outcome = "retried"
+                    last_text_step.retry_cause = part.retry.cause if part.retry else None
+                    last_text_step.result_preview = str(part.content)[:PREVIEW_CHARS]
+                    last_text_step = None
 
-        steps.append(
-            ToolStep(
-                tool=call.tool_name,
-                args=call.args_as_dict(),
-                outcome=outcome,
-                retry_cause=retry_cause,
-                result_preview=preview[:PREVIEW_CHARS],
-            )
-        )
+    # The accepted final answer often gets no result message, because the run simply ends
+    if run_succeeded and steps and steps[-1].outcome == "no_result":
+        steps[-1].outcome = "success"
+        steps[-1].result_preview = "Final answer accepted."
     return steps
 
 
