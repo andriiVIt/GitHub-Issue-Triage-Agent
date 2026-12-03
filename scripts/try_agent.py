@@ -1,43 +1,40 @@
+import json
 import sys
 
-from pydantic_ai.exceptions import AgentRunError
-from pydantic_ai.messages import ToolCallPart, ToolReturnPart
+from triage_agent.runner import run_triage
 
-from triage_agent.agent import USAGE_LIMITS, agent
+ICONS = {"success": "->", "error": "!! TOOL ERROR", "retried": "!! RETRY", "no_result": "?? NO RESULT"}
 
 
-def run(question: str) -> None:
+def show(number: str) -> None:
     print("=" * 70)
+    question = f"Triage issue #{number}."
     print("QUESTION:", question)
 
-    try:
-        result = agent.run_sync(question, usage_limits=USAGE_LIMITS)
-    except AgentRunError as e:
-        # Rate limit that did not clear, too many requests, or the model could not
-        # produce a valid answer within the retries: report it and continue
-        print(f"\nFAILED: {type(e).__name__}: {e}")
-        return
+    record = run_triage(question, name=f"issue-{number}")
 
     print("\nAgent steps:")
-    for message in result.all_messages():
-        for part in message.parts:
-            if isinstance(part, ToolCallPart):
-                print(f"  -> {part.tool_name}({part.args})")
-            elif isinstance(part, ToolReturnPart):
-                content = str(part.content)
-                if part.outcome == "retried":
-                    # The call was rejected: unknown tool, bad arguments or our validator
-                    print(f"  !! RETRY ({part.retry.cause}): {content[:300]}")
-                elif content.startswith("ERROR"):
-                    print(f"  !! TOOL ERROR: {content[:300]}")
+    for step in record.steps:
+        cause = f" ({step.retry_cause})" if step.retry_cause else ""
+        print(f"  {ICONS[step.outcome]}{cause} {step.tool}({json.dumps(step.args)[:150]})")
+        if step.outcome != "success":
+            print(f"       {step.result_preview[:200]}")
 
-    print("\nRESULT:")
-    print(result.output.model_dump_json(indent=2))
-    print("\nUsage:", result.usage)
+    if record.success:
+        print("\nRESULT:")
+        print(json.dumps(record.output, indent=2))
+    else:
+        print("\nFAILED:", record.error)
+
+    print(
+        f"\nrequests={record.requests} tool_calls={record.tool_calls} "
+        f"input_tokens={record.input_tokens} output_tokens={record.output_tokens} "
+        f"time={record.duration_seconds}s"
+    )
+    print("Log saved to:", record.log_file)
 
 
 # Run one issue:   python -m scripts.try_agent 3
 # Run the default: python -m scripts.try_agent
-issues = sys.argv[1:] or ["1", "3"]
-for number in issues:
-    run(f"Triage issue #{number}.")
+for number in sys.argv[1:] or ["1", "3"]:
+    show(number)
