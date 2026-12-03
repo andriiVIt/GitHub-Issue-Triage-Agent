@@ -1,20 +1,37 @@
 """Test the deterministic validators without calling the LLM or GitHub."""
-from triage_agent.models import Culprit, Evidence, TriageResult
+from triage_agent.models import Culprit, DuplicateResult, Evidence, TriageResult
 from triage_agent.tools.github import GitHubError, Issue
-from triage_agent.validators import culprit_problems, evidence_problems, file_problems, label_problems
+from triage_agent.validators import (
+    culprit_problems,
+    duplicate_problems,
+    evidence_problems,
+    file_problems,
+    label_problems,
+)
 
 LABELS = ["bug", "enhancement", "question", "area: auth", "area: dashboard"]
 
 
+FAKE_ISSUES = {
+    1: ("Login fails after password reset",
+        "After resetting my password I log in with the new password.\n"
+        "I get redirected to /dashboard, but the page stays blank."),
+    2: ("White screen on dashboard after changing my password",
+        "I changed my password yesterday. Now when I log in I just see a white screen, nothing loads."),
+    5: ("Dashboard is very slow when I have many orders",
+        "The dashboard takes several seconds to load for our company account."),
+}
+
+
 def fake_issue_loader(number: int) -> Issue:
     """Stands in for github.get_issue, so this test needs no network."""
-    if number != 1:
+    if number not in FAKE_ISSUES:
         raise GitHubError(f"Issue #{number} does not exist.")
+    title, body = FAKE_ISSUES[number]
     return Issue(
-        number=1,
-        title="Login fails after password reset",
-        body="After resetting my password I log in with the new password.\n"
-        "I get redirected to /dashboard, but the page stays blank.",
+        number=number,
+        title=title,
+        body=body,
         state="open",
         labels=[],
         author="andriiVIt",
@@ -98,3 +115,39 @@ check("culprit line that does not exist",
 check("culprit with a stack trace path (allowed)",
       culprit_problems(make_result(culprit=Culprit(file="/srv/app/demo_app/reports/filters.py", function="parse_date", line=8))),
       expect_problems=False)
+
+
+# ---------- Duplicate decisions ----------
+
+def make_duplicate(**changes) -> DuplicateResult:
+    data = dict(
+        issue_number=2, is_duplicate=True, duplicate_of=1, related_issues=[5], candidates_checked=[1, 5],
+        symptoms_comparison="t", code_comparison="t", error_comparison="none", reasoning="t",
+        evidence=[Evidence(source="issue #2", snippet="I just see a white screen"),
+                  Evidence(source="issue #1", snippet="the page stays blank")],
+        confidence="high",
+    )
+    data.update(changes)
+    return DuplicateResult(**data)
+
+
+check("valid duplicate decision",
+      duplicate_problems(make_duplicate(), fake_issue_loader) + evidence_problems(make_duplicate(), fake_issue_loader),
+      expect_problems=False)
+check("valid 'not a duplicate' decision",
+      duplicate_problems(make_duplicate(issue_number=5, is_duplicate=False, duplicate_of=None,
+                                        related_issues=[1, 2], candidates_checked=[1, 2], evidence=[]),
+                         fake_issue_loader), expect_problems=False)
+check("is_duplicate=true without duplicate_of",
+      duplicate_problems(make_duplicate(duplicate_of=None), fake_issue_loader), expect_problems=True)
+check("duplicate of a NEWER issue",
+      duplicate_problems(make_duplicate(issue_number=1, duplicate_of=2, candidates_checked=[2]), fake_issue_loader),
+      expect_problems=True)
+check("duplicate of an issue it never read",
+      duplicate_problems(make_duplicate(candidates_checked=[5]), fake_issue_loader), expect_problems=True)
+check("duplicate of an issue that does not exist",
+      duplicate_problems(make_duplicate(issue_number=50, duplicate_of=40, candidates_checked=[40]), fake_issue_loader),
+      expect_problems=True)
+check("duplicate without quotes from the other issue",
+      duplicate_problems(make_duplicate(evidence=[Evidence(source="issue #2", snippet="white screen")]),
+                         fake_issue_loader), expect_problems=True)

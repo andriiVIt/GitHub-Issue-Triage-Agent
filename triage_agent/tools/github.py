@@ -149,3 +149,22 @@ def get_repo_labels() -> list[str]:
         response.raise_for_status()
 
     return [label["name"] for label in response.json()]
+
+
+def list_issue_texts(limit: int = 100) -> dict[int, tuple[str, str, str]]:
+    """Title, body and state of the newest issues (open and closed), in one request.
+
+    Returns {number: (title, body, state)}. Used to compare issues with each other.
+    """
+    with _client() as client:
+        response = client.get(
+            f"/repos/{GITHUB_REPO}/issues",
+            params={"state": "all", "sort": "created", "direction": "desc", "per_page": min(limit, 100)},
+        )
+        response.raise_for_status()
+
+    return {
+        item["number"]: (item["title"], item["body"] or "", item["state"])
+        for item in response.json()
+        if "pull_request" not in item
+    }

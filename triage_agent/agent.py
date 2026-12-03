@@ -1,11 +1,41 @@
+"""The agents: an LLM + instructions + the shared tools + a deterministic output validator.
+
+- triage_agent:    triages one issue (TriageResult)
+- duplicate_agent: decides if an issue duplicates an earlier one (DuplicateResult)
+"""
 from pydantic_ai import Agent, ModelRetry, UsageLimits
 
 from triage_agent.config import MODEL_NAME
-from triage_agent.models import TriageResult
-from triage_agent.tools import code_search, github, stacktrace
-from triage_agent.validators import validate_triage
+from triage_agent.models import DuplicateResult, TriageResult
+from triage_agent.toolset import triage_tools
+from triage_agent.validators import validate_duplicate, validate_triage
 
-INSTRUCTIONS = """
+# Groq free tier allows 8000 tokens per minute. On a 429 error the Groq SDK
+# waits as long as Groq asks (the retry-after header) and tries again.
+MODEL_SETTINGS = {"max_retries": 8}
+
+# Safety net: stop a run that loops and keeps calling the model
+USAGE_LIMITS = UsageLimits(request_limit=20)
+
+COMMON_RULES = """
+Rules:
+- Only use facts from tool results. Never invent issue numbers, files, line numbers, labels or content.
+- Evidence snippets must be copied exactly: from the issue text, or from one code line
+  without the "N: " line number prefix that read_file adds. Use source "issue #N" for issue text.
+- If a tool returns a message starting with "ERROR", take it into account. Do not repeat the same failing call.
+- When searching issues, use 1-3 short keywords, not full sentences.
+"""
+
+
+def _retry_on_problems(problems: list[str]) -> None:
+    """Send the problems found by the validator back to the LLM so it can fix its answer."""
+    if problems:
+        raise ModelRetry("Your answer has problems. Fix them:\n- " + "\n- ".join(problems))
+
+
+# ---------- Triage agent ----------
+
+TRIAGE_INSTRUCTIONS = """
 You are a GitHub issue triage assistant for maintainers.
 
 Workflow:
@@ -23,139 +53,68 @@ Workflow:
 4. Fill in the result. Back every important claim with an evidence item. Set culprit to the function
    that is most likely responsible and explain why in root_cause.
 
-Rules:
-- Only use facts from tool results. Never invent issue numbers, files, line numbers, labels or content.
-- Evidence snippets must be copied exactly: from the issue text, or from one code line
-  without the "N: " line number prefix that read_file adds.
+Extra rules for triage:
 - likely_files may only contain paths returned by search_code, list_code_files or read_file.
 - Only suggest labels that exist in the repository.
 - If the issue does not contain enough information, do not guess a cause: ask the reporter,
   leave likely_files and culprit empty, set root_cause to "unknown" and confidence to "low".
-- If a tool returns a message starting with "ERROR", take it into account. Do not repeat the same failing call.
-- When searching issues, use 1-3 short keywords, not full sentences.
-"""
+""" + COMMON_RULES
 
-agent = Agent(
+triage_agent = Agent(
     MODEL_NAME,
-    instructions=INSTRUCTIONS,
+    name="triage",
+    instructions=TRIAGE_INSTRUCTIONS,
     output_type=TriageResult,
+    toolsets=[triage_tools],
     retries={"output": 3},
-    # Groq free tier allows 8000 tokens per minute. On a 429 error the Groq SDK
-    # waits as long as Groq asks (the retry-after header) and tries again.
-    model_settings={"max_retries": 8},
+    model_settings=MODEL_SETTINGS,
 )
 
-# Safety net: stop a run that loops and keeps calling the model
-USAGE_LIMITS = UsageLimits(request_limit=20)
 
-
-@agent.output_validator
-def validate_output(output: TriageResult) -> TriageResult:
-    """Deterministic check of the final answer. Any problem is sent back to the LLM to fix."""
-    problems = validate_triage(output)
-    if problems:
-        raise ModelRetry("Your answer has problems. Fix them:\n- " + "\n- ".join(problems))
+@triage_agent.output_validator
+def validate_triage_output(output: TriageResult) -> TriageResult:
+    _retry_on_problems(validate_triage(output))
     return output
 
 
-# ---------- GitHub tools ----------
+# ---------- Duplicate agent ----------
 
-@agent.tool_plain
-def get_issue(number: int) -> github.Issue | str:
-    """Fetch one GitHub issue by its number, including title, body, labels and comments.
+DUPLICATE_INSTRUCTIONS = """
+You are a GitHub issue triage assistant. Your task: decide whether an issue is a duplicate
+of an EARLIER issue (a lower issue number).
 
-    Args:
-        number: The issue number, for example 184.
-    """
-    try:
-        return github.get_issue(number)
-    except github.GitHubError as e:
-        return f"ERROR: {e}"
+Workflow:
+1. Read the issue with get_issue.
+2. Call find_similar_issues to get candidates. The score only measures word overlap: use it to choose
+   which issues to inspect, never as the decision itself.
+3. Read the top candidates with get_issue (at least the 2-3 best ones) and compare them on:
+   - symptoms: what the user sees and does,
+   - affected code: which files/functions are involved (use get_stack_trace if there is a trace,
+     otherwise search_code/read_file with keywords from the issues),
+   - error messages: are they the same exception and message?
+4. Decide:
+   - duplicate: same underlying problem (same root cause), even if it is worded differently.
+   - related (not duplicate): same page, feature or code path, but a different problem.
+   - Same words or the same page alone are NOT enough for a duplicate.
 
+Extra rules for duplicates:
+- duplicate_of must be an earlier issue (lower number) than the issue you check.
+- If is_duplicate is true, include evidence quoted from BOTH issues.
+- Put similar but different issues in related_issues, not in duplicate_of.
+""" + COMMON_RULES
 
-@agent.tool_plain
-def list_issues(state: str = "open", limit: int = 5) -> list[github.IssueSummary] | str:
-    """List the newest issues in the repository, newest first.
-
-    Args:
-        state: Which issues to list: "open", "closed" or "all".
-        limit: How many issues to return (1-20).
-    """
-    try:
-        return github.list_issues(state=state, limit=min(limit, 20))
-    except github.GitHubError as e:
-        return f"ERROR: {e}"
-
-
-@agent.tool_plain
-def search_issues(query: str, state: str = "all") -> list[github.IssueSummary]:
-    """Search issues by keywords in their title and body.
-
-    Args:
-        query: 1-3 short keywords, for example "password reset".
-        state: "open", "closed" or "all".
-    """
-    return github.search_issues(query=query, state=state)
+duplicate_agent = Agent(
+    MODEL_NAME,
+    name="duplicate",
+    instructions=DUPLICATE_INSTRUCTIONS,
+    output_type=DuplicateResult,
+    toolsets=[triage_tools],
+    retries={"output": 3},
+    model_settings=MODEL_SETTINGS,
+)
 
 
-@agent.tool_plain
-def get_repo_labels() -> list[str]:
-    """Return all label names that exist in the repository. Only these labels may be suggested."""
-    return github.get_repo_labels()
-
-
-# ---------- Code tools ----------
-
-@agent.tool_plain
-def get_stack_trace(issue_number: int) -> stacktrace.StackTrace | str:
-    """Parse the Python stack trace in an issue (body and comments) into frames.
-
-    Marks which frames are our project's code and which are library code,
-    and returns the deepest frame in our own code.
-
-    Args:
-        issue_number: The issue that contains the stack trace, for example 3.
-    """
-    try:
-        issue = github.get_issue(issue_number)
-    except github.GitHubError as e:
-        return f"ERROR: {e}"
-    text = "\n".join([issue.body] + [comment.body for comment in issue.comments])
-    try:
-        return stacktrace.parse_stack_trace(text)
-    except stacktrace.StackTraceError as e:
-        return f"ERROR: {e}"
-
-
-@agent.tool_plain
-def list_code_files() -> list[str]:
-    """List all source files of the project, to get an overview of its structure."""
-    return code_search.list_code_files()
-
-
-@agent.tool_plain
-def search_code(query: str) -> list[code_search.CodeMatch] | str:
-    """Search all source files for a keyword (case-insensitive). Returns file, line number and the line.
-
-    Args:
-        query: One keyword or short phrase, for example "session_version", "/dashboard" or "def export".
-    """
-    try:
-        return code_search.search_code(query)
-    except code_search.CodeSearchError as e:
-        return f"ERROR: {e}"
-
-
-@agent.tool_plain
-def read_file(path: str, start_line: int = 1, end_line: int | None = None) -> code_search.FileSnippet | str:
-    """Read lines from a source file. Every line is prefixed with its line number.
-
-    Args:
-        path: File path as returned by search_code or list_code_files, e.g. "demo_app/auth/session.py".
-        start_line: First line to read (1-based).
-        end_line: Last line to read. Leave empty to read to the end of the file.
-    """
-    try:
-        return code_search.read_file(path, start_line, end_line)
-    except code_search.CodeSearchError as e:
-        return f"ERROR: {e}"
+@duplicate_agent.output_validator
+def validate_duplicate_output(output: DuplicateResult) -> DuplicateResult:
+    _retry_on_problems(validate_duplicate(output))
+    return output
