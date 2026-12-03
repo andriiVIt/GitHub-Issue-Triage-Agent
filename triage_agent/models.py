@@ -60,3 +60,23 @@ class TriageResult(BaseModel):
     confidence: Literal["low", "medium", "high"] = Field(
         description="How confident you are in this triage, given the evidence."
     )
+
+
+class DuplicateResult(BaseModel):
+    """Decision whether an issue is a duplicate of an earlier issue."""
+
+    issue_number: int
+    is_duplicate: bool
+    duplicate_of: int | None = Field(
+        default=None, description="The earlier issue this one duplicates. Empty if it is not a duplicate."
+    )
+    related_issues: list[int] = Field(
+        description="Issues that are similar (same page, feature or code) but describe a different problem."
+    )
+    candidates_checked: list[int] = Field(description="All issues you actually read and compared.")
+    symptoms_comparison: str = Field(description="Are the symptoms the same? What does the user see in each issue?")
+    code_comparison: str = Field(description="Are the same files/functions involved? Based on the code tools.")
+    error_comparison: str = Field(description="Are the error messages or exceptions the same? 'none' if no errors.")
+    reasoning: str = Field(description="Short explanation of the decision.")
+    evidence: list[Evidence] = Field(description="Quotes from the issues and the code that support the decision.")
+    confidence: Literal["low", "medium", "high"]

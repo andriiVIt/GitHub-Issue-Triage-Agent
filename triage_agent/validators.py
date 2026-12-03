@@ -6,7 +6,7 @@ The agent turns these problems into a ModelRetry, so the LLM gets a chance to fi
 import re
 from collections.abc import Callable
 
-from triage_agent.models import TriageResult
+from triage_agent.models import DuplicateResult, TriageResult
 from triage_agent.tools import code_search, github
 
 ISSUE_SOURCE = re.compile(r"^issue\s*#(\d+)$", re.IGNORECASE)
@@ -63,7 +63,7 @@ def culprit_problems(result: TriageResult) -> list[str]:
 
 
 def evidence_problems(
-    result: TriageResult,
+    result: TriageResult | DuplicateResult,
     issue_loader: Callable[[int], github.Issue] | None = None,
 ) -> list[str]:
     # Tests can pass a fake loader; normally we read the issue from GitHub
@@ -129,3 +129,52 @@ def validate_triage(result: TriageResult) -> list[str]:
         + culprit_problems(result)
         + evidence_problems(result)
     )
+
+
+def duplicate_problems(
+    result: DuplicateResult,
+    issue_loader: Callable[[int], github.Issue] | None = None,
+) -> list[str]:
+    """Consistency checks for a duplicate decision."""
+    issue_loader = issue_loader or github.get_issue
+    problems = []
+
+    if result.is_duplicate and result.duplicate_of is None:
+        problems.append("is_duplicate is true, but duplicate_of is empty.")
+    if not result.is_duplicate and result.duplicate_of is not None:
+        problems.append("is_duplicate is false, but duplicate_of is set. Use related_issues for similar issues.")
+
+    if result.duplicate_of is not None:
+        if result.duplicate_of == result.issue_number:
+            problems.append("An issue cannot be a duplicate of itself.")
+        elif result.duplicate_of > result.issue_number:
+            problems.append(
+                f"duplicate_of must be an EARLIER issue. #{result.duplicate_of} is newer than "
+                f"#{result.issue_number}, so #{result.duplicate_of} would be the duplicate, not this one."
+            )
+        if result.duplicate_of not in result.candidates_checked:
+            problems.append(f"duplicate_of #{result.duplicate_of} must be in candidates_checked (read it first).")
+
+    for number in {result.issue_number, *result.related_issues, *result.candidates_checked}:
+        try:
+            issue_loader(number)
+        except github.GitHubError as e:
+            problems.append(str(e))
+
+    if result.is_duplicate and result.duplicate_of is not None:
+        quoted = {
+            int(match.group(1))
+            for item in result.evidence
+            if (match := ISSUE_SOURCE.match(item.source.strip()))
+        }
+        missing = {result.issue_number, result.duplicate_of} - quoted
+        if missing:
+            problems.append(
+                "A duplicate needs evidence quoted from both issues. Missing quotes from: "
+                + ", ".join(f"issue #{number}" for number in sorted(missing))
+            )
+    return problems
+
+
+def validate_duplicate(result: DuplicateResult) -> list[str]:
+    return duplicate_problems(result) + evidence_problems(result)
