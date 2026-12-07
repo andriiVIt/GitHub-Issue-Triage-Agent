@@ -18,6 +18,7 @@ Built with [PydanticAI](https://ai.pydantic.dev/), the GitHub REST API and `open
 - [How it works](#how-it-works)
 - [Tools](#tools)
 - [Deterministic validation](#deterministic-validation)
+- [Priority rules](#priority-rules)
 - [Failure handling](#failure-handling)
 - [Logging](#logging)
 - [Evaluation](#evaluation)
@@ -312,6 +313,77 @@ python -m scripts.try_validator
 
 ---
 
+## Priority rules
+
+Priority is not left to the model's gut feeling. **Rules set a minimum and/or a maximum priority**; the model picks a priority inside that range, and the validator rejects any answer outside it (`ModelRetry`, naming the rule).
+
+**1. The model reports impact facts.** `TriageResult.impact` contains:
+
+| Fact | Meaning |
+|---|---|
+| `users_affected` | `one`, `some` or `all` |
+| `blocks_login` | Users cannot log in or stay logged in |
+| `security_or_permissions` | Authorization, access control, leaked data, security hole |
+| `data_loss_or_corruption` | Data is lost, wrong or corrupted |
+| `crashes` | An exception or crash, not just wrong output |
+| `workaround_exists` | The user can get what they need another way |
+| `is_feature_request` | Asks for something new, not a bug fix |
+| `is_question` | Asks how something works |
+
+Every fact that is true (and `users_affected = all`) must cite an evidence item in `impact.cited`, e.g. `{"blocks_login": [1]}`. The validator rejects uncited facts.
+
+**2. Rules match facts and/or files.** A rule's `when` matches impact facts (and `confidence`); its `paths` are glob patterns matched against the validated `culprit.file` and `likely_files`.
+
+**3. Built-in rules** (`triage_agent/priority_rules.py`):
+
+| Name | Condition | Limit |
+|---|---|---|
+| `data-loss` | `data_loss_or_corruption` | at least P0 |
+| `security` | `security_or_permissions` | at least P1 |
+| `login-blocked` | `blocks_login` | at least P1 |
+| `all-users` | `users_affected = all` | at least P1 |
+| `crash-no-workaround` | `crashes` and not `workaround_exists` | at least P1 |
+| `auth-code` | paths `**/auth/**`, `**/security/**`, `**/permissions/**` | at least P1 |
+| `feature-request` | `is_feature_request` | at most P3 |
+| `question` | `is_question` | at most P3 |
+| `not-enough-info` | `confidence = low` | at most P3 |
+
+"Touches the database" is covered by `data-loss`, not by a path rule: almost every bug goes through `db.py`, so a path rule would push too many issues up. A project can add one in its own rules file.
+
+**4. Project rules** go in `priority_rules.toml` in the project root (another path: `PRIORITY_RULES` in `.env`). Without the file only the built-in rules apply.
+
+```toml
+# Switch off built-in rules by name
+disable = ["all-users"]
+
+[[rule]]
+name     = "billing code"
+paths    = ["demo_app/billing/**"]
+at_least = "P1"
+
+[[rule]]
+name    = "reports are low priority for us"
+paths   = ["demo_app/reports/**"]
+when    = { crashes = false }
+at_most = "P2"
+```
+
+The file is checked at startup: an unknown fact, a bad priority, a rule without a condition or without a limit, an impossible range, a duplicate name or an unknown name in `disable` stops the program with a clear error.
+
+**5. Combining rules.** The allowed range runs from the most severe allowed priority to the least severe one that every minimum still accepts. **If a minimum and a maximum conflict** (e.g. a feature request about the auth code), **the minimum wins**: being too cautious is safer than missing an important issue.
+
+After an answer passes, our code (not the LLM) fills `applied_rules`, e.g. `["login-blocked (at least P1)"]`. It is shown in the `newest` report, and the evaluation summary counts how often each rule fired and how many answers a priority rule rejected.
+
+Known risks: the model can avoid a fact rule by saying the fact is false (path rules cannot be avoided); a vague issue (#6) may be pushed up by `all-users` if the model claims every user is affected.
+
+Run the rule tests (no LLM, no network):
+
+```bash
+python -m scripts.try_priority_rules
+```
+
+---
+
 ## Failure handling
 
 | Situation | What happens |
@@ -461,6 +533,7 @@ GitHub-Issue-Triage-Agent/
 │   ├── toolset.py               # the 9 tools the LLM can call
 │   ├── models.py                # TriageResult, DuplicateResult, Evidence, Culprit
 │   ├── validators.py            # deterministic answer checks (no LLM)
+│   ├── priority_rules.py        # built-in + project priority rules (no LLM)
 │   ├── runner.py                # runs agents, retries transient errors, writes logs, batch triage
 │   ├── report.py                # Markdown report for `newest`
 │   ├── scoring.py               # evaluation scoring (no LLM)
@@ -481,6 +554,7 @@ GitHub-Issue-Triage-Agent/
 │   ├── check_setup.py           # checks keys and the LLM connection
 │   ├── run_eval.py              # evaluation
 │   ├── try_validator.py         # validator tests (no LLM, no network)
+│   ├── try_priority_rules.py    # priority rules tests (no LLM, no network)
 │   ├── try_code_search.py       # code tools test (no LLM)
 │   ├── try_stacktrace.py        # stack trace parser test (no LLM)
 │   ├── try_github.py            # GitHub tools test (no LLM)
@@ -520,6 +594,7 @@ All settings are read from `.env`:
 | `CODE_ROOT` | no | `demo_app` | The only folder the agent may read code from |
 | `MODEL_NAME` | no | `groq:openai/gpt-oss-120b` | Any PydanticAI model string |
 | `PYDANTIC_AI_NO_BANNER` | no | | Set to `1` to hide PydanticAI's startup banner |
+| `PRIORITY_RULES` | no | `priority_rules.toml` | Project priority rules file (see [Priority rules](#priority-rules)) |
 
 **Using it on your own project:** set `GITHUB_REPO` to your repository, put (or clone) its source code inside this project folder and set `CODE_ROOT` to that folder's name. Note that the stack trace parser understands Python tracebacks only.
 
@@ -531,7 +606,7 @@ All settings are read from `.env`:
 - **Non-determinism:** the same issue can be triaged with different steps and slightly different answers. Key facts (file, culprit, labels) were stable in our runs; priority and extra labels varied.
 - **Not everything is verified:** quotes, files, functions, labels and duplicate rules are checked deterministically, but free-text fields (`summary`, `root_cause`, the comparison texts) are not. In one run the duplicate agent wrote a detail that was not in the issue.
 - **Instructions are not always followed:** the agent sometimes skips steps it was asked to do (e.g. not looking at the code before answering a question), which the evaluation detects.
-- **Priority is subjective:** the agent consistently rated the CSV export crash as P2 where we expected P1, which is why priority is scored with a tolerance of one level.
+- **Priority is subjective:** in the evaluation before priority rules existed, the agent rated the CSV export crash as P2 where we expected P1, which is why priority is scored with a tolerance of one level. Priority is now limited by explicit rules (see [Priority rules](#priority-rules)); the evaluation results above predate them.
 - **Scope:** Python stack traces only; plain text code search (no semantic search); duplicate candidates come from the 100 newest issues; the demo code base is small.
 - **Read-only:** the agent suggests labels and replies but never writes to GitHub. A maintainer stays in the loop.
 
