@@ -6,7 +6,8 @@ The agent turns these problems into a ModelRetry, so the LLM gets a chance to fi
 import re
 from collections.abc import Callable
 
-from triage_agent.models import DuplicateResult, TriageResult
+from triage_agent.models import IMPACT_FACTS, DuplicateResult, TriageResult
+from triage_agent.priority_rules import Rule, priority_problems
 from triage_agent.tools import code_search, github
 
 ISSUE_SOURCE = re.compile(r"^issue\s*#(\d+)$", re.IGNORECASE)
@@ -71,6 +72,35 @@ def culprit_problems(result: TriageResult) -> list[str]:
     return problems
 
 
+def impact_citation_problems(result: TriageResult) -> list[str]:
+    """Every true impact fact (and users_affected 'all') must cite existing evidence items."""
+    impact = result.impact
+    problems = []
+    for fact in impact.cited:
+        if fact not in IMPACT_FACTS:
+            problems.append(f"impact.cited has unknown fact '{fact}'. Use only: {IMPACT_FACTS}")
+
+    needs_citation = [fact for fact in IMPACT_FACTS if getattr(impact, fact) is True]
+    if impact.users_affected == "all":
+        needs_citation.append("users_affected")
+    for fact in needs_citation:
+        if not impact.cited.get(fact):
+            value = '"all"' if fact == "users_affected" else "true"
+            problems.append(
+                f"impact.{fact} is {value} but cites no evidence. "
+                f'Add it to impact.cited, e.g. {{"{fact}": [1]}}.'
+            )
+
+    for fact, numbers in impact.cited.items():
+        bad = [number for number in numbers if not 1 <= number <= len(result.evidence)]
+        if bad:
+            problems.append(
+                f"impact.cited['{fact}'] refers to evidence {bad}, but there are only "
+                f"{len(result.evidence)} evidence items (numbered from 1)."
+            )
+    return problems
+
+
 def evidence_problems(
     result: TriageResult | DuplicateResult,
     issue_loader: Callable[[int], github.Issue] | None = None,
@@ -130,10 +160,15 @@ def evidence_problems(
     return problems
 
 
-def validate_triage(result: TriageResult) -> list[str]:
-    """Run all checks. Labels are loaded from GitHub, files and snippets from disk and GitHub."""
+def validate_triage(result: TriageResult, rules: list[Rule]) -> list[str]:
+    """Run all checks. Labels are loaded from GitHub, files and snippets from disk and GitHub.
+
+    Priority problems come first, so they are visible in the shortened previews in the logs.
+    """
     return (
-        label_problems(result, github.get_repo_labels())
+        priority_problems(result, rules)
+        + impact_citation_problems(result)
+        + label_problems(result, github.get_repo_labels())
         + reply_problems(result)
         + file_problems(result)
         + culprit_problems(result)
