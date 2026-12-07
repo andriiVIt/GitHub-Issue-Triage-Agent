@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 
 from triage_agent.models import IMPACT_FACTS, DuplicateResult, TriageResult
+from triage_agent.priority_rules import Rule, priority_problems
 from triage_agent.tools import code_search, github
 
 ISSUE_SOURCE = re.compile(r"^issue\s*#(\d+)$", re.IGNORECASE)
@@ -159,10 +160,15 @@ def evidence_problems(
     return problems
 
 
-def validate_triage(result: TriageResult) -> list[str]:
-    """Run all checks. Labels are loaded from GitHub, files and snippets from disk and GitHub."""
+def validate_triage(result: TriageResult, rules: list[Rule]) -> list[str]:
+    """Run all checks. Labels are loaded from GitHub, files and snippets from disk and GitHub.
+
+    Priority problems come first, so they are visible in the shortened previews in the logs.
+    """
     return (
-        label_problems(result, github.get_repo_labels())
+        priority_problems(result, rules)
+        + impact_citation_problems(result)
+        + label_problems(result, github.get_repo_labels())
         + reply_problems(result)
         + file_problems(result)
         + culprit_problems(result)
