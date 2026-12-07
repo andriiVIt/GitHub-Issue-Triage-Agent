@@ -1,11 +1,12 @@
 """Test the deterministic validators without calling the LLM or GitHub."""
-from triage_agent.models import Culprit, DuplicateResult, Evidence, TriageResult
+from triage_agent.models import Culprit, DuplicateResult, Evidence, Impact, TriageResult
 from triage_agent.tools.github import GitHubError, Issue
 from triage_agent.validators import (
     culprit_problems,
     duplicate_problems,
     evidence_problems,
     file_problems,
+    impact_citation_problems,
     label_problems,
     reply_problems,
 )
@@ -60,6 +61,9 @@ def make_result(**changes) -> TriageResult:
                      snippet='SESSIONS[token] = {"user_id": user_id, "session_version": user.session_version}'),
         ],
         confidence="high",
+        impact=Impact(users_affected="some", blocks_login=True, security_or_permissions=False,
+                      data_loss_or_corruption=False, crashes=False, workaround_exists=False,
+                      is_feature_request=False, is_question=False, cited={"blocks_login": [1]}),
     )
     data.update(changes)
     return TriageResult(**data)
@@ -77,6 +81,24 @@ check("valid answer: labels", label_problems(good, LABELS), expect_problems=Fals
 check("valid answer: files", file_problems(good), expect_problems=False)
 check("valid answer: culprit", culprit_problems(good), expect_problems=False)
 check("valid answer: evidence", evidence_problems(good, fake_issue_loader), expect_problems=False)
+
+
+def with_impact(**changes) -> TriageResult:
+    return make_result(impact=good.impact.model_copy(update=changes))
+
+
+check("impact: true fact with a citation", impact_citation_problems(good), expect_problems=False)
+check("impact: true fact without citation", impact_citation_problems(with_impact(cited={})), expect_problems=True)
+check("impact: users_affected=all without citation",
+      impact_citation_problems(with_impact(users_affected="all")), expect_problems=True)
+check("impact: citation index out of range",
+      impact_citation_problems(with_impact(cited={"blocks_login": [9]})), expect_problems=True)
+check("impact: citation index 0",
+      impact_citation_problems(with_impact(cited={"blocks_login": [0]})), expect_problems=True)
+check("impact: unknown fact name in cited",
+      impact_citation_problems(with_impact(cited={"blocks_login": [1], "is_urgent": [1]})), expect_problems=True)
+check("impact: false facts need no citation",
+      impact_citation_problems(with_impact(blocks_login=False, cited={})), expect_problems=False)
 
 check("reply that @-mentions a user",
       reply_problems(make_result(maintainer_reply="Hi @andriiVIt, thanks!")), expect_problems=True)
