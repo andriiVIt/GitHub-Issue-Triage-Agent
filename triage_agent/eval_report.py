@@ -61,6 +61,8 @@ def summary_markdown(title: str, cases: list[TestCase], scores: list[CaseScore],
         "  (unknown_tool = the model called a tool that does not exist, model_retry = our validator rejected the answer, "
         "validation_error = the answer had the wrong format, e.g. plain text)",
         f"- Tool usage: {summary['tool_usage']}",
+        f"- Priority rules fired: {summary.get('rules_fired') or 'none'}",
+        f"- Answers rejected by a priority rule: {summary.get('priority_rule_retries', 0)}",
         "",
         "## Test cases",
         "",

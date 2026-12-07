@@ -7,6 +7,12 @@ def _cell(text: str) -> str:
     return " ".join(str(text).split()).replace("|", "\\|")
 
 
+def _rules_text(out: dict) -> str:
+    """The priority rules that applied (older logs have none recorded)."""
+    rules = out.get("applied_rules") or []
+    return "rules: " + "; ".join(rules) if rules else "no rules applied"
+
+
 def batch_markdown(title: str, records: list[RunRecord]) -> str:
     succeeded = [record for record in records if record.success]
     lines = [
@@ -39,6 +45,8 @@ def batch_markdown(title: str, records: list[RunRecord]) -> str:
             f"### #{out['issue_number']}: {out['summary']}",
             "",
             f"**Root cause:** {out['root_cause']}",
+            "",
+            f"**Priority:** {out['priority']} ({_rules_text(out)})",
             "",
         ]
         if out["questions_for_reporter"]:
