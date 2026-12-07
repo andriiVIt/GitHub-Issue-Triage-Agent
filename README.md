@@ -350,7 +350,7 @@ Every fact that is true (and `users_affected = all`) must cite an evidence item 
 
 "Touches the database" is covered by `data-loss`, not by a path rule: almost every bug goes through `db.py`, so a path rule would push too many issues up. A project can add one in its own rules file.
 
-**4. Project rules** go in `priority_rules.toml` in the project root (another path: `PRIORITY_RULES` in `.env`). Without the file only the built-in rules apply.
+**4. Project rules** go in `priority_rules.toml` in the project root (another path: `PRIORITY_RULES` in `.env`). Without the file only the built-in rules apply; but if `PRIORITY_RULES` is set and the file is missing, the program stops with an error (probably a typo). A misspelled key inside a `[[rule]]` is also an error.
 
 ```toml
 # Switch off built-in rules by name

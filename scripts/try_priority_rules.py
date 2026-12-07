@@ -77,6 +77,14 @@ expect("conflict: minimum wins", (r.most_severe, r.least_severe, r.conflict) == 
 r = allowed_range([])
 expect("no rules -> any priority", (r.most_severe, r.least_severe) == ("P0", "P3"), r)
 
+from triage_agent.priority_rules import Rule  # noqa: E402
+
+partial = [Rule(name="a", paths=["x"], at_most="P2"), Rule(name="b", paths=["x"], at_most="P3"),
+           Rule(name="c", paths=["x"], at_least="P2")]
+r = allowed_range(partial)
+expect("partial conflict: only the unmeetable maximum is dropped",
+       (r.most_severe, r.least_severe, r.conflict, [rule.name for rule in r.ceilings]) == ("P2", "P2", True, ["a"]), r)
+
 # ---------- Problems ----------
 
 check("P2 with login blocked", priority_problems(make(blocks_login=True, priority="P2"), BUILTIN_RULES), True)
@@ -112,6 +120,11 @@ with tempfile.TemporaryDirectory() as folder:
         return path
 
     expect("missing file -> built-in rules", names(load_rules(tmp / "missing.toml")) == names(BUILTIN_RULES))
+    try:
+        load_rules(tmp / "missing.toml", required=True)
+        expect("explicitly configured file that is missing -> error", False, "accepted")
+    except RulesConfigError as e:
+        expect("explicitly configured file that is missing -> error", "missing.toml" in str(e), e)
     rules = load_rules(write('disable = ["all-users"]\n'
                              '[[rule]]\nname = "billing"\npaths = ["demo_app/billing/**"]\nat_least = "P1"\n'))
     expect("disable + project rule", "all-users" not in names(rules) and "billing" in names(rules), names(rules))
@@ -127,6 +140,7 @@ with tempfile.TemporaryDirectory() as folder:
         "wrong value type": '[[rule]]\nname = "x"\nwhen = {users_affected = true}\nat_least = "P1"\n',
         "unknown top-level key": 'rules = []\n',
         "TOML syntax error": '[[rule]\nname = \n',
+        "misspelled key in a rule": '[[rule]]\nname = "x"\nwhen = {crashes = true}\npahts = ["a/**"]\nat_least = "P0"\n',
     }
     for label, text in bad_configs.items():
         try:
