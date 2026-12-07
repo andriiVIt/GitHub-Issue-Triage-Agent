@@ -5,7 +5,7 @@
 """
 from pydantic_ai import Agent, ModelRetry, UsageLimits
 
-from triage_agent.config import MODEL_NAME, PRIORITY_RULES_FILE
+from triage_agent.config import MODEL_NAME, PRIORITY_RULES_FILE, PRIORITY_RULES_REQUIRED
 from triage_agent.models import DuplicateResult, TriageResult
 from triage_agent.priority_rules import describe_applied, load_rules, rules_prompt
 from triage_agent.toolset import triage_tools
@@ -19,7 +19,7 @@ MODEL_SETTINGS = {"max_retries": 8}
 USAGE_LIMITS = UsageLimits(request_limit=20)
 
 # Built-in priority rules + the project's rules file. An invalid file stops the program here.
-RULES = load_rules(PRIORITY_RULES_FILE)
+RULES = load_rules(PRIORITY_RULES_FILE, required=PRIORITY_RULES_REQUIRED)
 
 COMMON_RULES = """
 Rules:
