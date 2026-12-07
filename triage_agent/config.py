@@ -15,6 +15,9 @@ MODEL_NAME = os.getenv("MODEL_NAME", "groq:openai/gpt-oss-120b")
 # The only folder the agent is allowed to read code from
 CODE_ROOT = os.getenv("CODE_ROOT", "demo_app")
 
+# Project priority rules (optional; without the file only the built-in rules apply)
+PRIORITY_RULES_FILE = PROJECT_ROOT / os.getenv("PRIORITY_RULES", "priority_rules.toml")
+
 if not GITHUB_TOKEN:
     raise RuntimeError("GITHUB_TOKEN is missing. Copy .env.example to .env and fill it in.")
 if not GITHUB_REPO or "/" not in GITHUB_REPO:
