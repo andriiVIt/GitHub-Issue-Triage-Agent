@@ -384,7 +384,7 @@ Run the rule tests (no LLM, no network):
 python -m scripts.try_priority_rules
 ```
 
-The 110 checks cover:
+The 111 checks cover:
 - each demo issue #1–#8 as a realistic rule scenario: the priority expected in `eval/test_cases.json` is accepted and a typical wrong priority is rejected;
 - every built-in rule on its own;
 - several rules combined, including conflicts;
@@ -505,7 +505,7 @@ A full run takes about 10–20 minutes on Groq's free tier and uses most of its 
 ### Results
 
 > **These results predate the [priority rules](#priority-rules)**, and a new evaluation run is pending. The test cases are unchanged, so the new run will be compared directly with the numbers below, especially *priority exact* (5/8 before). Two things to watch in it:
-> - `triage-4` expects P2, but issue #4 is a crash. `crash-no-workaround` pushes it to at least P1 unless the model reports the workaround (dates in YYYY-MM-DD work). The within-one-level check still passes either way.
+> - `triage-4` now expects **P1** (it was P2 in the run below): issue #4 is a crash with no workaround reported, so `crash-no-workaround` requires at least P1. If the model does report the workaround (dates in YYYY-MM-DD work), no rule fires and it may still pick P2, which fails *priority exact* but passes *within one level*.
 > - `triage-6` (vague issue) could be pushed up by `all-users` if the model claims every user is affected.
 
 Latest run: [`eval/results/2026-12-03_211054/`](eval/results/2026-12-03_211054/) ([summary](eval/results/2026-12-03_211054/summary.md), [use cases with inputs and outputs](eval/results/2026-12-03_211054/use_cases.md), [logs](eval/results/2026-12-03_211054/logs/)).

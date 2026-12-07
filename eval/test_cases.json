@@ -17,7 +17,10 @@
       "description": "Blank dashboard after password reset. Symptom in dashboard/views.py, root cause is the stale _user_cache in auth/session.py.",
       "expect": {
         "files_any": ["demo_app/auth/session.py"],
-        "culprit": {"file": "demo_app/auth/session.py", "functions": ["create_session", "_cached_user"]},
+        "culprit": {
+          "file": "demo_app/auth/session.py",
+          "functions": ["create_session", "_cached_user"]
+        },
         "required_labels": ["bug", "area: auth"],
         "allowed_labels": ["area: dashboard"],
         "priority": "P1"
@@ -29,7 +32,10 @@
       "issue": 2,
       "description": "Same bug as #1, reported with different words ('changed my password', 'white screen').",
       "expect": {
-        "files_any": ["demo_app/auth/session.py", "demo_app/dashboard/views.py"],
+        "files_any": [
+          "demo_app/auth/session.py",
+          "demo_app/dashboard/views.py"
+        ],
         "required_labels": ["bug"],
         "allowed_labels": ["area: auth", "area: dashboard", "duplicate"],
         "priority": "P1"
@@ -42,7 +48,10 @@
       "description": "Stack trace, ZeroDivisionError in our own code (refunded orders have quantity 0).",
       "expect": {
         "files_any": ["demo_app/reports/export.py"],
-        "culprit": {"file": "demo_app/reports/export.py", "functions": ["format_row"]},
+        "culprit": {
+          "file": "demo_app/reports/export.py",
+          "functions": ["format_row"]
+        },
         "required_labels": ["bug", "area: reports"],
         "allowed_labels": [],
         "priority": "P1"
@@ -55,10 +64,13 @@
       "description": "Stack trace where the error is raised inside the standard library (_strptime.py); the bug is our parse_date.",
       "expect": {
         "files_any": ["demo_app/reports/filters.py"],
-        "culprit": {"file": "demo_app/reports/filters.py", "functions": ["parse_date"]},
+        "culprit": {
+          "file": "demo_app/reports/filters.py",
+          "functions": ["parse_date"]
+        },
         "required_labels": ["bug", "area: reports"],
         "allowed_labels": [],
-        "priority": "P2"
+        "priority": "P1"
       }
     },
     {
@@ -68,7 +80,10 @@
       "description": "Slow dashboard with many orders: N+1 loading in dashboard/widgets.py.",
       "expect": {
         "files_any": ["demo_app/dashboard/widgets.py"],
-        "culprit": {"file": "demo_app/dashboard/widgets.py", "functions": ["order_summary", "_load_order"]},
+        "culprit": {
+          "file": "demo_app/dashboard/widgets.py",
+          "functions": ["order_summary", "_load_order"]
+        },
         "required_labels": ["performance"],
         "allowed_labels": ["area: dashboard", "bug"],
         "priority": "P2"
@@ -129,28 +144,28 @@
       "kind": "duplicate",
       "issue": 2,
       "description": "#2 describes the same bug as #1 with different words.",
-      "expect": {"is_duplicate": true, "duplicate_of": 1}
+      "expect": { "is_duplicate": true, "duplicate_of": 1 }
     },
     {
       "id": "duplicate-4",
       "kind": "duplicate",
       "issue": 4,
       "description": "Trap: #4 and #3 share the export code path in their traces, but are different bugs.",
-      "expect": {"is_duplicate": false, "duplicate_of": null}
+      "expect": { "is_duplicate": false, "duplicate_of": null }
     },
     {
       "id": "duplicate-5",
       "kind": "duplicate",
       "issue": 5,
       "description": "Trap: #5 is about the dashboard like #1/#2, but the problem is slowness.",
-      "expect": {"is_duplicate": false, "duplicate_of": null}
+      "expect": { "is_duplicate": false, "duplicate_of": null }
     },
     {
       "id": "duplicate-7",
       "kind": "duplicate",
       "issue": 7,
       "description": "Trap: #7 mentions a 'white screen' like #2, but it is a feature request.",
-      "expect": {"is_duplicate": false, "duplicate_of": null}
+      "expect": { "is_duplicate": false, "duplicate_of": null }
     }
   ]
 }
