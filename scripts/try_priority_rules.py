@@ -222,12 +222,11 @@ scenario("#2 same bug, other words (symptom file only + auth file)",
 scenario("#3 ZeroDivisionError in CSV export, no workaround",
          make(culprit_file="demo_app/reports/export.py", likely_files=["demo_app/reports/export.py"], crashes=True),
          ("P0", "P1"), "P1", "P2")
-scenario("#4 date filter crash, workaround: use YYYY-MM-DD",
-         make(culprit_file="demo_app/reports/filters.py", likely_files=["demo_app/reports/filters.py"],
-              crashes=True, workaround_exists=True),
-         ("P0", "P3"), "P2", None)
-expect("#4 without a reported workaround is pushed to at least P1 (eval expects P2: known disagreement)",
-       allowed(make(culprit_file="demo_app/reports/filters.py", crashes=True)) == ("P0", "P1"))
+scenario("#4 date filter crash (eval expects P1: crash-no-workaround)",
+         make(culprit_file="demo_app/reports/filters.py", likely_files=["demo_app/reports/filters.py"], crashes=True),
+         ("P0", "P1"), "P1", "P2")
+expect("#4 if the model reports the YYYY-MM-DD workaround, no rule fires and P1 is still allowed",
+       allowed(make(culprit_file="demo_app/reports/filters.py", crashes=True, workaround_exists=True)) == ("P0", "P3"))
 scenario("#5 slow dashboard (N+1), goes through db.py",
          make(culprit_file="demo_app/dashboard/widgets.py",
               likely_files=["demo_app/dashboard/widgets.py", "demo_app/db.py"]),
