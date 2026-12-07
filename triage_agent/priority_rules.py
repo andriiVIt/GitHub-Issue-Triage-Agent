@@ -68,7 +68,8 @@ def _check_rule(rule: Rule) -> list[str]:
         problems.append("needs a condition ('when' and/or 'paths'), otherwise it would apply to every issue")
     if rule.at_least is None and rule.at_most is None:
         problems.append("needs 'at_least' and/or 'at_most'")
-    if rule.at_least and rule.at_most and PRIORITIES.index(rule.at_least) > PRIORITIES.index(rule.at_most):
+    # at_least P1 allows P0-P1; at_most P2 allows P2-P3: they overlap only if at_most is not less severe
+    if rule.at_least and rule.at_most and PRIORITIES.index(rule.at_most) > PRIORITIES.index(rule.at_least):
         problems.append(f"at_least {rule.at_least} and at_most {rule.at_most} can never both be met")
     for fact, value in rule.when.items():
         if fact not in CONDITION_FIELDS:
