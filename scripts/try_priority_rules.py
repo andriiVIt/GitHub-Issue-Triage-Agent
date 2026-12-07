@@ -141,3 +141,33 @@ from triage_agent.agent import RULES, TRIAGE_INSTRUCTIONS  # noqa: E402  (needs 
 
 expect("agent loaded the built-in rules (no priority_rules.toml in the repo)", names(RULES) == names(BUILTIN_RULES))
 expect("rules are in the prompt", "login-blocked" in TRIAGE_INSTRUCTIONS)
+
+# ---------- Reports ----------
+
+from triage_agent.report import batch_markdown  # noqa: E402
+from triage_agent.runner import RunRecord, ToolStep  # noqa: E402
+from triage_agent.scoring import summarize  # noqa: E402
+
+
+def record(output: dict | None, steps: list[ToolStep] = ()) -> RunRecord:
+    return RunRecord(run_id="r", agent="triage", started_at="", duration_seconds=1.0, model="test",
+                     question="Triage issue #1.", success=output is not None, attempts=1, failed_attempts=[],
+                     output=output, error=None if output else "boom", steps=list(steps),
+                     requests=1, tool_calls=0, input_tokens=0, output_tokens=0)
+
+
+new_output = make(blocks_login=True, priority="P1").model_dump()
+new_output["applied_rules"] = ["login-blocked (at least P1)", "conflict: minimum wins over question"]
+old_output = {key: value for key, value in new_output.items() if key not in ("impact", "applied_rules")}
+rejected = ToolStep(tool="final_result", args={}, outcome="retried", retry_cause="model_retry",
+                    result_preview="Your answer has problems. Fix them:\n- Rule 'login-blocked' requires at least P1, you chose P2.")
+
+summary = summarize([], {"new": record(new_output, [rejected]), "old": record(old_output)})
+expect("summary counts rules fired (conflict lines skipped)",
+       summary.get("rules_fired") == {"login-blocked": 1}, summary.get("rules_fired"))
+expect("summary counts answers rejected by a priority rule", summary.get("priority_rule_retries") == 1,
+       summary.get("priority_rule_retries"))
+
+report = batch_markdown("t", [record(new_output), record(old_output)])
+expect("report shows applied rules", "**Priority:** P1 (rules: login-blocked (at least P1)" in report)
+expect("report handles logs without applied_rules", "(no rules applied)" in report)

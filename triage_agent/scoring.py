@@ -132,6 +132,18 @@ def summarize(scores: list[CaseScore], records: dict[str, RunRecord]) -> dict:
     successful = [record for record in runs if record.success]
     retry_causes = Counter(step.retry_cause for record in runs for step in record.steps if step.outcome == "retried")
     tool_usage = Counter(step.tool for record in runs for step in record.steps)
+    # Priority rules (older logs have no applied_rules, so read them with .get)
+    rules_fired = Counter(
+        line.split(" (")[0]
+        for record in successful
+        for line in record.output.get("applied_rules") or []
+        if not line.startswith("conflict:")
+    )
+    priority_rule_retries = sum(
+        step.retry_cause == "model_retry"
+        and ("requires at least" in step.result_preview or "allows at most" in step.result_preview)
+        for record in runs for step in record.steps
+    )
 
     def average(values: list[float]) -> float:
         return round(sum(values) / len(values), 1) if values else 0.0
@@ -151,4 +163,6 @@ def summarize(scores: list[CaseScore], records: dict[str, RunRecord]) -> dict:
         "tool_errors": sum(step.outcome == "error" for record in runs for step in record.steps),
         "retries_by_cause": dict(retry_causes),
         "tool_usage": dict(tool_usage.most_common()),
+        "rules_fired": dict(rules_fired.most_common()),
+        "priority_rule_retries": priority_rule_retries,
     }
