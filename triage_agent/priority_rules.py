@@ -12,7 +12,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from triage_agent.models import IMPACT_FACTS, TriageResult
 from triage_agent.tools import code_search
@@ -25,6 +25,8 @@ Priority = Literal["P0", "P1", "P2", "P3"]
 
 
 class Rule(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a misspelled key must be an error, not silently ignored
+
     name: str
     when: dict[str, bool | str] = {}    # fact -> required value, e.g. {"blocks_login": True}
     paths: list[str] = []               # glob patterns, e.g. "**/auth/**"
@@ -40,8 +42,9 @@ class PriorityRange(BaseModel):
     most_severe: str      # most severe allowed priority
     least_severe: str     # least severe allowed priority
     floors: list[Rule]    # matched rules with at_least
-    ceilings: list[Rule]  # matched rules with at_most (dropped when they conflict with a floor)
-    conflict: bool        # a minimum and a maximum could not both be met: the minimum wins
+    ceilings: list[Rule]  # matched rules with at_most that still apply
+    dropped: list[Rule]   # matched rules with at_most that conflict with a minimum (the minimum wins)
+    conflict: bool        # True when any maximum was dropped
 
 
 BUILTIN_RULES = [
@@ -78,16 +81,19 @@ def _check_rule(rule: Rule) -> list[str]:
     return problems
 
 
-def load_rules(path: Path) -> list[Rule]:
+def load_rules(path: Path, required: bool = False) -> list[Rule]:
     """Built-in rules, minus the ones the config disables, plus the config's own rules.
 
-    A missing file means: built-in rules only. Any problem raises RulesConfigError naming the file.
+    A missing file means: built-in rules only, unless `required` (the user named the file explicitly).
+    Any problem raises RulesConfigError naming the file.
     """
-    if not path.is_file():
-        return list(BUILTIN_RULES)
-
     def fail(message: str) -> RulesConfigError:
         return RulesConfigError(f"Priority rules file '{path}': {message}")
+
+    if not path.is_file():
+        if required:
+            raise fail("file not found (set by PRIORITY_RULES).")
+        return list(BUILTIN_RULES)
 
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -151,12 +157,12 @@ def allowed_range(matched: list[Rule]) -> PriorityRange:
     floors = [rule for rule in matched if rule.at_least]
     ceilings = [rule for rule in matched if rule.at_most]
     least_severe = min((PRIORITIES.index(rule.at_least) for rule in floors), default=3)
+    # The minimum wins: drop only the maximums that cannot be met together with the minimums
+    dropped = [rule for rule in ceilings if PRIORITIES.index(rule.at_most) > least_severe]
+    ceilings = [rule for rule in ceilings if rule not in dropped]
     most_severe = max((PRIORITIES.index(rule.at_most) for rule in ceilings), default=0)
-    conflict = most_severe > least_severe
-    if conflict:  # the minimum wins: ignore the maximums
-        most_severe, ceilings = 0, []
     return PriorityRange(most_severe=PRIORITIES[most_severe], least_severe=PRIORITIES[least_severe],
-                         floors=floors, ceilings=ceilings, conflict=conflict)
+                         floors=floors, ceilings=ceilings, dropped=dropped, conflict=bool(dropped))
 
 
 def priority_problems(result: TriageResult, rules: list[Rule]) -> list[str]:
@@ -182,9 +188,9 @@ def describe_applied(result: TriageResult, rules: list[Rule]) -> list[str]:
     """Human-readable list of the rules that applied, e.g. ['login-blocked (at least P1)']."""
     matched = matching_rules(result, rules)
     lines = [f"{rule.name} ({_limits(rule)})" for rule in matched]
-    if allowed_range(matched).conflict:
-        ignored = [rule.name for rule in matched if rule.at_most]
-        lines.append(f"conflict: minimum wins over {', '.join(ignored)}")
+    allowed = allowed_range(matched)
+    if allowed.conflict:
+        lines.append(f"conflict: minimum wins over {', '.join(rule.name for rule in allowed.dropped)}")
     return lines
 
 
