@@ -97,6 +97,15 @@ check("impact: citation index 0",
       impact_citation_problems(with_impact(cited={"blocks_login": [0]})), expect_problems=True)
 check("impact: unknown fact name in cited",
       impact_citation_problems(with_impact(cited={"blocks_login": [1], "is_urgent": [1]})), expect_problems=True)
+check("impact: workaround_exists=true also needs a citation (it lowers the priority)",
+      impact_citation_problems(with_impact(workaround_exists=True)), expect_problems=True)
+check("impact: two true facts, only one cited",
+      impact_citation_problems(with_impact(crashes=True)), expect_problems=True)
+check("impact: two true facts, both cited (same evidence item is fine)",
+      impact_citation_problems(with_impact(crashes=True, cited={"blocks_login": [1], "crashes": [1]})),
+      expect_problems=False)
+check("impact: users_affected=one needs no citation",
+      impact_citation_problems(with_impact(users_affected="one")), expect_problems=False)
 check("impact: false facts need no citation",
       impact_citation_problems(with_impact(blocks_login=False, cited={})), expect_problems=False)
 

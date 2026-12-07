@@ -11,6 +11,7 @@ from triage_agent.priority_rules import (
     load_rules,
     matching_rules,
     priority_problems,
+    rules_prompt,
 )
 
 
@@ -135,7 +136,8 @@ with tempfile.TemporaryDirectory() as folder:
         "no limit": '[[rule]]\nname = "x"\npaths = ["a/**"]\n',
         "unknown disable": 'disable = ["no-such-rule"]\n',
         "no condition": '[[rule]]\nname = "x"\nat_least = "P1"\n',
-        "impossible range": '[[rule]]\nname = "x"\npaths = ["a/**"]\nat_least = "P3"\nat_most = "P1"\n',
+        # at least as important as P1 (P0-P1) and no more important than P2 (P2-P3): no overlap
+        "impossible range": '[[rule]]\nname = "x"\npaths = ["a/**"]\nat_least = "P1"\nat_most = "P2"\n',
         "duplicate name": '[[rule]]\nname = "login-blocked"\npaths = ["a/**"]\nat_least = "P1"\n',
         "wrong value type": '[[rule]]\nname = "x"\nwhen = {users_affected = true}\nat_least = "P1"\n',
         "unknown top-level key": 'rules = []\n',
@@ -148,6 +150,10 @@ with tempfile.TemporaryDirectory() as folder:
             expect(f"config rejected: {label}", False, "accepted")
         except RulesConfigError as e:
             expect(f"config rejected: {label}", "rules.toml" in str(e), e)
+
+    # at least as important as P3 (any) and no more important than P1 (P1-P3): a valid band
+    band_rule = load_rules(write('[[rule]]\nname = "x"\npaths = ["a/**"]\nat_least = "P3"\nat_most = "P1"\n'))[-1]
+    expect("config accepted: band at_least P3 + at_most P1 (P1-P3)", band_rule.name == "x")
 
 # ---------- Wiring into the agent ----------
 
@@ -185,3 +191,158 @@ expect("summary counts answers rejected by a priority rule", summary.get("priori
 report = batch_markdown("t", [record(new_output), record(old_output)])
 expect("report shows applied rules", "**Priority:** P1 (rules: login-blocked (at least P1)" in report)
 expect("report handles logs without applied_rules", "(no rules applied)" in report)
+
+
+# ---------- The demo issues #1-#8 as rule scenarios ----------
+# Each scenario is a realistic triage of the issue. The expected priority from eval/test_cases.json
+# must be allowed by the rules, and a typical wrong priority must be rejected.
+
+def allowed(result: TriageResult) -> tuple[str, str]:
+    r = allowed_range(matching_rules(result, BUILTIN_RULES))
+    return r.most_severe, r.least_severe
+
+
+def scenario(name: str, result: TriageResult, expected_range: tuple[str, str], expected_priority: str,
+             wrong_priority: str | None) -> None:
+    expect(f"{name}: allowed range {expected_range}", allowed(result) == expected_range, allowed(result))
+    ok = result.model_copy(update={"priority": expected_priority})
+    check(f"{name}: expected priority {expected_priority} accepted", priority_problems(ok, BUILTIN_RULES), False)
+    if wrong_priority:
+        wrong = result.model_copy(update={"priority": wrong_priority})
+        check(f"{name}: wrong priority {wrong_priority} rejected", priority_problems(wrong, BUILTIN_RULES), True)
+
+
+scenario("#1 blank dashboard after password reset",
+         make(culprit_file="demo_app/auth/session.py",
+              likely_files=["demo_app/auth/session.py", "demo_app/dashboard/views.py"], blocks_login=True),
+         ("P0", "P1"), "P1", "P2")
+scenario("#2 same bug, other words (symptom file only + auth file)",
+         make(likely_files=["demo_app/dashboard/views.py", "demo_app/auth/session.py"]),
+         ("P0", "P1"), "P1", "P2")
+scenario("#3 ZeroDivisionError in CSV export, no workaround",
+         make(culprit_file="demo_app/reports/export.py", likely_files=["demo_app/reports/export.py"], crashes=True),
+         ("P0", "P1"), "P1", "P2")
+scenario("#4 date filter crash, workaround: use YYYY-MM-DD",
+         make(culprit_file="demo_app/reports/filters.py", likely_files=["demo_app/reports/filters.py"],
+              crashes=True, workaround_exists=True),
+         ("P0", "P3"), "P2", None)
+expect("#4 without a reported workaround is pushed to at least P1 (eval expects P2: known disagreement)",
+       allowed(make(culprit_file="demo_app/reports/filters.py", crashes=True)) == ("P0", "P1"))
+scenario("#5 slow dashboard (N+1), goes through db.py",
+         make(culprit_file="demo_app/dashboard/widgets.py",
+              likely_files=["demo_app/dashboard/widgets.py", "demo_app/db.py"]),
+         ("P0", "P3"), "P2", None)
+scenario("#6 vague issue, low confidence",
+         make(confidence="low"),
+         ("P3", "P3"), "P3", "P2")
+expect("#6 known risk: 'all users' + low confidence -> minimum wins, P3 no longer allowed",
+       allowed(make(confidence="low", users_affected="all")) == ("P0", "P1"))
+scenario("#7 feature request (dark mode)",
+         make(is_feature_request=True),
+         ("P3", "P3"), "P3", "P2")
+scenario("#8 question about Excel export",
+         make(likely_files=["demo_app/reports/export.py"], is_question=True),
+         ("P3", "P3"), "P3", "P1")
+
+
+# ---------- Every built-in rule on its own ----------
+
+single_rule_cases = {
+    "data-loss": (make(data_loss_or_corruption=True), ("P0", "P0")),
+    "security": (make(security_or_permissions=True), ("P0", "P1")),
+    "login-blocked": (make(blocks_login=True), ("P0", "P1")),
+    "all-users": (make(users_affected="all"), ("P0", "P1")),
+    "crash-no-workaround": (make(crashes=True), ("P0", "P1")),
+    "auth-code": (make(culprit_file="demo_app/auth/login.py"), ("P0", "P1")),
+    "feature-request": (make(is_feature_request=True), ("P3", "P3")),
+    "question": (make(is_question=True), ("P3", "P3")),
+    "not-enough-info": (make(confidence="low"), ("P3", "P3")),
+}
+for rule_name, (result, expected_range) in single_rule_cases.items():
+    matched = names(matching_rules(result, BUILTIN_RULES))
+    expect(f"built-in '{rule_name}' fires alone", matched == [rule_name], matched)
+    expect(f"built-in '{rule_name}' range {expected_range}", allowed(result) == expected_range, allowed(result))
+
+expect("every built-in rule has a single-rule test",
+       sorted(single_rule_cases) == sorted(names(BUILTIN_RULES)))
+expect("no facts, no files -> no rule fires", matching_rules(make(), BUILTIN_RULES) == [])
+expect("users_affected 'one' does not fire all-users",
+       "all-users" not in names(matching_rules(make(users_affected="one"), BUILTIN_RULES)))
+expect("medium confidence does not fire not-enough-info",
+       "not-enough-info" not in names(matching_rules(make(confidence="medium"), BUILTIN_RULES)))
+expect("auth-code also matches security/ and permissions/ folders",
+       all("auth-code" in names(matching_rules(make(culprit_file=path), BUILTIN_RULES))
+           for path in ["demo_app/security/tokens.py", "demo_app/permissions/roles.py"]))
+expect("a file merely named auth.py is not an auth folder",
+       "auth-code" not in names(matching_rules(make(culprit_file="demo_app/api/auth.py"), BUILTIN_RULES)))
+
+
+# ---------- Combining several rules ----------
+
+check("P0 is accepted when the minimum is P1", priority_problems(make(blocks_login=True, priority="P0"), BUILTIN_RULES),
+      False)
+check("data loss rejects P1", priority_problems(make(data_loss_or_corruption=True, priority="P1"), BUILTIN_RULES), True)
+two = priority_problems(make(blocks_login=True, security_or_permissions=True, priority="P3"), BUILTIN_RULES)
+expect("two violated minimums -> two messages", len(two) == 2, two)
+r = allowed_range(matching_rules(make(is_feature_request=True, is_question=True), BUILTIN_RULES))
+expect("two maximums that agree -> no conflict", (r.most_severe, r.least_severe, r.conflict) == ("P3", "P3", False), r)
+lines = describe_applied(make(is_feature_request=True, culprit_file="demo_app/auth/session.py"), BUILTIN_RULES)
+expect("conflict line names only the dropped rule",
+       lines[-1] == "conflict: minimum wins over feature-request", lines)
+expect("no rules -> empty applied_rules", describe_applied(make(), BUILTIN_RULES) == [])
+
+
+# ---------- Project rules ----------
+
+billing = Rule(name="billing", paths=["demo_app/billing/**"], at_least="P1")
+reports_low = Rule(name="reports low", paths=["demo_app/reports/**"], when={"crashes": False}, at_most="P2")
+band = Rule(name="api band", paths=["demo_app/api/**"], at_least="P2", at_most="P1")  # P1-P2
+project = BUILTIN_RULES + [billing, reports_low, band]
+
+expect("path rule matches on culprit only",
+       "billing" in names(matching_rules(make(culprit_file="demo_app/billing/invoice.py"), project)))
+expect("when + paths: both match -> fires",
+       "reports low" in names(matching_rules(make(likely_files=["demo_app/reports/export.py"]), project)))
+expect("when + paths: path matches, fact does not -> does not fire",
+       "reports low" not in names(matching_rules(make(likely_files=["demo_app/reports/export.py"], crashes=True),
+                                                 project)))
+expect("when + paths: fact matches, path does not -> does not fire",
+       "reports low" not in names(matching_rules(make(likely_files=["demo_app/dashboard/views.py"]), project)))
+expect("rule with both limits -> exact band",
+       allowed_range(matching_rules(make(culprit_file="demo_app/api/routes.py"), project)).model_dump(
+           include={"most_severe", "least_severe"}) == {"most_severe": "P1", "least_severe": "P2"})
+check("band rule rejects P0", priority_problems(make(culprit_file="demo_app/api/routes.py", priority="P0"), project),
+      True)
+check("band rule rejects P3", priority_problems(make(culprit_file="demo_app/api/routes.py", priority="P3"), project),
+      True)
+expect("describe a rule with both limits",
+       describe_applied(make(culprit_file="demo_app/api/routes.py"), project) == ["api band (at least P2, at most P1)"],
+       describe_applied(make(culprit_file="demo_app/api/routes.py"), project))
+expect("project rules appear in the prompt",
+       "- billing: if culprit or likely_files match ['demo_app/billing/**'] -> priority must be at least P1"
+       in rules_prompt(project))
+expect("when + paths rule reads naturally in the prompt",
+       "- reports low: if crashes is false and culprit or likely_files match ['demo_app/reports/**']"
+       " -> priority must be at most P2" in rules_prompt(project))
+
+with tempfile.TemporaryDirectory() as folder:
+    path = Path(folder) / "rules.toml"
+    path.write_text(
+        'disable = ["data-loss", "security", "login-blocked", "all-users", "crash-no-workaround", "auth-code",\n'
+        '           "feature-request", "question", "not-enough-info"]\n',
+        encoding="utf-8",
+    )
+    expect("disabling every built-in rule -> no rules", load_rules(path) == [])
+    path.write_text(
+        '[[rule]]\nname = "billing"\npaths = ["demo_app/billing/**", "demo_app/payments/**"]\n'
+        'when = { users_affected = "all", crashes = true }\nat_least = "P0"\n',
+        encoding="utf-8",
+    )
+    loaded = load_rules(path)[-1]
+    expect("config rule with several paths and conditions loads intact",
+           loaded.paths == ["demo_app/billing/**", "demo_app/payments/**"]
+           and loaded.when == {"users_affected": "all", "crashes": True} and loaded.at_least == "P0", loaded)
+    expect("config rule with several conditions needs all of them",
+           names(matching_rules(make(culprit_file="demo_app/payments/pay.py", users_affected="all"), [loaded])) == []
+           and names(matching_rules(make(culprit_file="demo_app/payments/pay.py", users_affected="all", crashes=True),
+                                    [loaded])) == ["billing"])

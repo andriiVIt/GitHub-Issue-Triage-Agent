@@ -368,9 +368,11 @@ when    = { crashes = false }
 at_most = "P2"
 ```
 
-The file is checked at startup: an unknown fact, a bad priority, a rule without a condition or without a limit, an impossible range, a duplicate name or an unknown name in `disable` stops the program with a clear error.
+**Reading the limits:** P0 is the most important. `at_least = "P1"` means *at least as important as P1* (P0 or P1). `at_most = "P2"` means *no more important than P2* (P2 or P3). One rule can use both to set a band: `at_least = "P2"` + `at_most = "P1"` allows P1 or P2.
 
-**5. Combining rules.** The allowed range runs from the most severe allowed priority to the least severe one that every minimum still accepts. **If a minimum and a maximum conflict** (e.g. a feature request about the auth code), **the minimum wins**: being too cautious is safer than missing an important issue.
+The file is checked at startup: an unknown fact, a bad priority, a rule without a condition or without a limit, a rule whose two limits cannot both be met (e.g. `at_least = "P1"` + `at_most = "P2"`), a duplicate name or an unknown name in `disable` stops the program with a clear error.
+
+**5. Combining rules.** All matching minimums and maximums are combined. **If a minimum and a maximum conflict** (e.g. a feature request about the auth code), **the minimum wins**: being too cautious is safer than missing an important issue. Only the maximums that cannot be met are dropped; the others still apply.
 
 After an answer passes, our code (not the LLM) fills `applied_rules`, e.g. `["login-blocked (at least P1)"]`. It is shown in the `newest` report, and the evaluation summary counts how often each rule fired and how many answers a priority rule rejected.
 
@@ -381,6 +383,16 @@ Run the rule tests (no LLM, no network):
 ```bash
 python -m scripts.try_priority_rules
 ```
+
+The 110 checks cover:
+- each demo issue #1–#8 as a realistic rule scenario: the priority expected in `eval/test_cases.json` is accepted and a typical wrong priority is rejected;
+- every built-in rule on its own;
+- several rules combined, including conflicts;
+- project rules with paths, with facts, with both, and with a band;
+- config file errors;
+- the agent prompt, the `newest` report and the evaluation summary.
+
+`try_validator` adds the evidence-citation checks for `impact`.
 
 ---
 
@@ -491,6 +503,10 @@ Each run creates a folder `eval/results/<date>_<time>/` with:
 A full run takes about 10–20 minutes on Groq's free tier and uses most of its daily token limit (200K tokens for `gpt-oss-120b`).
 
 ### Results
+
+> **These results predate the [priority rules](#priority-rules)**, and a new evaluation run is pending. The test cases are unchanged, so the new run will be compared directly with the numbers below, especially *priority exact* (5/8 before). Two things to watch in it:
+> - `triage-4` expects P2, but issue #4 is a crash. `crash-no-workaround` pushes it to at least P1 unless the model reports the workaround (dates in YYYY-MM-DD work). The within-one-level check still passes either way.
+> - `triage-6` (vague issue) could be pushed up by `all-users` if the model claims every user is affected.
 
 Latest run: [`eval/results/2026-12-03_211054/`](eval/results/2026-12-03_211054/) ([summary](eval/results/2026-12-03_211054/summary.md), [use cases with inputs and outputs](eval/results/2026-12-03_211054/use_cases.md), [logs](eval/results/2026-12-03_211054/logs/)).
 
