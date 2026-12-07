@@ -134,3 +134,10 @@ with tempfile.TemporaryDirectory() as folder:
             expect(f"config rejected: {label}", False, "accepted")
         except RulesConfigError as e:
             expect(f"config rejected: {label}", "rules.toml" in str(e), e)
+
+# ---------- Wiring into the agent ----------
+
+from triage_agent.agent import RULES, TRIAGE_INSTRUCTIONS  # noqa: E402  (needs the .env settings)
+
+expect("agent loaded the built-in rules (no priority_rules.toml in the repo)", names(RULES) == names(BUILTIN_RULES))
+expect("rules are in the prompt", "login-blocked" in TRIAGE_INSTRUCTIONS)
