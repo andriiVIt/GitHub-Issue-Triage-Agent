@@ -1,6 +1,7 @@
 from typing import Literal
 
 from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 
 
 class Evidence(BaseModel):
@@ -25,6 +26,29 @@ class Culprit(BaseModel):
     file: str = Field(description="File path, e.g. 'demo_app/reports/export.py'.")
     function: str = Field(description="Name of the function, e.g. 'format_row'.")
     line: int = Field(description="Line number of the problematic code.")
+
+
+class Impact(BaseModel):
+    """Facts about the impact of the issue. The priority rules are applied to these facts."""
+
+    users_affected: Literal["one", "some", "all"] = Field(description="How many users hit the problem.")
+    blocks_login: bool = Field(description="Users cannot log in or stay logged in.")
+    security_or_permissions: bool = Field(
+        description="Authorization, access control, leaked data or a security hole is involved."
+    )
+    data_loss_or_corruption: bool = Field(description="Data is lost, wrong or corrupted.")
+    crashes: bool = Field(description="An exception or crash, not just wrong output.")
+    workaround_exists: bool = Field(description="The user can get what they need another way.")
+    is_feature_request: bool = Field(description="The issue asks for something new, not a bug fix.")
+    is_question: bool = Field(description="The issue asks how something works.")
+    cited: dict[str, list[int]] = Field(
+        description="For every fact that is true (and users_affected 'all'), the 1-based numbers of the "
+        'evidence items that support it, e.g. {"blocks_login": [1]}.'
+    )
+
+
+# The fact names the priority rules can use (every Impact field except 'cited')
+IMPACT_FACTS: list[str] = [name for name in Impact.model_fields if name != "cited"]
 
 
 class TriageResult(BaseModel):
@@ -60,6 +84,9 @@ class TriageResult(BaseModel):
     confidence: Literal["low", "medium", "high"] = Field(
         description="How confident you are in this triage, given the evidence."
     )
+    impact: Impact = Field(description="Facts about the impact, each true fact backed by evidence.")
+    # Filled in by our code after validation (the priority rules that applied); hidden from the LLM
+    applied_rules: SkipJsonSchema[list[str]] = []
 
 
 class DuplicateResult(BaseModel):

@@ -6,7 +6,7 @@ The agent turns these problems into a ModelRetry, so the LLM gets a chance to fi
 import re
 from collections.abc import Callable
 
-from triage_agent.models import DuplicateResult, TriageResult
+from triage_agent.models import IMPACT_FACTS, DuplicateResult, TriageResult
 from triage_agent.tools import code_search, github
 
 ISSUE_SOURCE = re.compile(r"^issue\s*#(\d+)$", re.IGNORECASE)
@@ -68,6 +68,35 @@ def culprit_problems(result: TriageResult) -> list[str]:
     definition = re.compile(rf"^\s*(async\s+)?def\s+{re.escape(culprit.function)}\s*\(")
     if not any(definition.match(line) for line in lines):
         problems.append(f"culprit: function '{culprit.function}' is not defined in '{path}'.")
+    return problems
+
+
+def impact_citation_problems(result: TriageResult) -> list[str]:
+    """Every true impact fact (and users_affected 'all') must cite existing evidence items."""
+    impact = result.impact
+    problems = []
+    for fact in impact.cited:
+        if fact not in IMPACT_FACTS:
+            problems.append(f"impact.cited has unknown fact '{fact}'. Use only: {IMPACT_FACTS}")
+
+    needs_citation = [fact for fact in IMPACT_FACTS if getattr(impact, fact) is True]
+    if impact.users_affected == "all":
+        needs_citation.append("users_affected")
+    for fact in needs_citation:
+        if not impact.cited.get(fact):
+            value = '"all"' if fact == "users_affected" else "true"
+            problems.append(
+                f"impact.{fact} is {value} but cites no evidence. "
+                f'Add it to impact.cited, e.g. {{"{fact}": [1]}}.'
+            )
+
+    for fact, numbers in impact.cited.items():
+        bad = [number for number in numbers if not 1 <= number <= len(result.evidence)]
+        if bad:
+            problems.append(
+                f"impact.cited['{fact}'] refers to evidence {bad}, but there are only "
+                f"{len(result.evidence)} evidence items (numbered from 1)."
+            )
     return problems
 
 
