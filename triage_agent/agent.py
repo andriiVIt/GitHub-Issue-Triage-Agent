@@ -5,8 +5,9 @@
 """
 from pydantic_ai import Agent, ModelRetry, UsageLimits
 
-from triage_agent.config import MODEL_NAME
+from triage_agent.config import MODEL_NAME, PRIORITY_RULES_FILE, PRIORITY_RULES_REQUIRED
 from triage_agent.models import DuplicateResult, TriageResult
+from triage_agent.priority_rules import describe_applied, load_rules, rules_prompt
 from triage_agent.toolset import triage_tools
 from triage_agent.validators import validate_duplicate, validate_triage
 
@@ -16,6 +17,9 @@ MODEL_SETTINGS = {"max_retries": 8}
 
 # Safety net: stop a run that loops and keeps calling the model
 USAGE_LIMITS = UsageLimits(request_limit=20)
+
+# Built-in priority rules + the project's rules file. An invalid file stops the program here.
+RULES = load_rules(PRIORITY_RULES_FILE, required=PRIORITY_RULES_REQUIRED)
 
 COMMON_RULES = """
 Rules:
@@ -54,13 +58,17 @@ Workflow:
      search_code what the code supports, answer from that, and put the relevant file in likely_files.
 4. Fill in the result. Back every important claim with an evidence item. Set culprit to the function
    that is most likely responsible and explain why in root_cause.
+5. Fill in impact with facts from the issue and the code. For every true fact (and users_affected 'all')
+   list the supporting evidence numbers in impact.cited. Choose a priority allowed by the priority rules below.
 
 Extra rules for triage:
 - likely_files may only contain paths returned by search_code, list_code_files or read_file.
 - Only suggest labels that exist in the repository.
 - If the issue does not contain enough information, do not guess a cause: ask the reporter,
   leave likely_files and culprit empty, set root_cause to "unknown" and confidence to "low".
-""" + COMMON_RULES
+
+Priority rules:
+""" + rules_prompt(RULES) + "\n" + COMMON_RULES
 
 triage_agent = Agent(
     MODEL_NAME,
@@ -75,7 +83,8 @@ triage_agent = Agent(
 
 @triage_agent.output_validator
 def validate_triage_output(output: TriageResult) -> TriageResult:
-    _retry_on_problems(validate_triage(output))
+    _retry_on_problems(validate_triage(output, RULES))
+    output.applied_rules = describe_applied(output, RULES)  # written by our code, not by the LLM
     return output
 
 
